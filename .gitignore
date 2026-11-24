@@ -1,0 +1,5 @@
+Crate.xcodeproj/
+DerivedData/
+xcuserdata/
+.DS_Store
+build/
