@@ -1,0 +1,71 @@
+name: Crate
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+targets:
+  CrateApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: CrateApp
+    info:
+      path: CrateApp/Info.plist
+      properties:
+        CFBundleDisplayName: Crate
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: CrateApp/CrateApp.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.crate
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.com.example.crate
+        com.apple.developer.ubiquity-container-identifiers:
+          - iCloud.com.example.crate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.crate
+    dependencies:
+      - target: CrateShareExt
+  CrateShareExt:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CrateShareExt
+    info:
+      path: CrateShareExt/Info.plist
+      properties:
+        CFBundleDisplayName: Crate Share
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionAttributes:
+            CFBundleAllowMixedLocalizations: true
+            NSExtensionActivationRule: true
+    entitlements:
+      path: CrateShareExt/CrateShareExt.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.crate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.crate.shareext
+  CrateTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.crate.tests
+    dependencies:
+      - target: CrateApp
