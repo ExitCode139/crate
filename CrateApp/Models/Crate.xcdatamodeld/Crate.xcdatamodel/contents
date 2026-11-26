@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<model type="com.apple.IDECoreDataModeler.DataModel" documentVersion="1.0" lastSavedToolsVersion="22522" systemVersion="24G84" minimumToolsVersion="Automatic" sourceLanguage="Swift" usedWithCloudKit="YES" userDefinedModelVersionIdentifier="">
+    <entity name="Playlist" syncable="YES">
+        <attribute name="createdAt" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="id" optional="YES" attributeType="String"/>
+        <attribute name="isSmart" optional="NO" attributeType="Boolean" usesScalarValueType="YES" defaultValueString="0"/>
+        <attribute name="name" optional="NO" attributeType="String" defaultValueString=""/>
+        <attribute name="smartRule" optional="YES" attributeType="String"/>
+        <relationship name="items" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="PlaylistItem" inverseName="playlist" inverseEntity="PlaylistItem"/>
+    </entity>
+    <entity name="PlaylistItem" syncable="YES">
+        <attribute name="id" optional="YES" attributeType="String"/>
+        <attribute name="orderIndex" optional="NO" attributeType="Integer 64" usesScalarValueType="YES" defaultValueString="0"/>
+        <relationship name="playlist" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Playlist" inverseName="items" inverseEntity="Playlist"/>
+        <relationship name="track" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Track" inverseName="playlistItems" inverseEntity="Track"/>
+    </entity>
+    <entity name="Track" syncable="YES">
+        <attribute name="addedAt" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="album" optional="YES" attributeType="String"/>
+        <attribute name="artist" optional="YES" attributeType="String"/>
+        <attribute name="coverArtData" optional="YES" attributeType="Binary" allowsExternalBinaryStorage="YES"/>
+        <attribute name="duration" optional="YES" attributeType="Double" usesScalarValueType="YES"/>
+        <attribute name="fileSize" optional="NO" attributeType="Integer 64" usesScalarValueType="YES" defaultValueString="0"/>
+        <attribute name="fileName" optional="NO" attributeType="String" defaultValueString=""/>
+        <attribute name="format" optional="NO" attributeType="String" defaultValueString=""/>
+        <attribute name="genre" optional="YES" attributeType="String"/>
+        <attribute name="id" optional="YES" attributeType="String"/>
+        <attribute name="lastPlayedAt" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="localState" optional="NO" attributeType="String" defaultValueString="onDevice"/>
+        <attribute name="lovedAt" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
+        <attribute name="replayGainDB" optional="YES" attributeType="Double" usesScalarValueType="YES"/>
+        <attribute name="relativePath" optional="NO" attributeType="String" defaultValueString=""/>
+        <attribute name="title" optional="YES" attributeType="String"/>
+        <attribute name="year" optional="YES" attributeType="Integer 16" usesScalarValueType="YES"/>
+        <relationship name="playlistItems" optional="YES" toMany="YES" deletionRule="Nullify" destinationEntity="PlaylistItem" inverseName="track" inverseEntity="PlaylistItem"/>
+    </entity>
+</model>

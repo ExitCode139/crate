@@ -13,6 +13,11 @@ targets:
     platform: iOS
     sources:
       - path: CrateApp
+        excludes:
+          - "Models/Crate.xcdatamodeld"
+      # .xcdatamodeld 必须进 Resources（Copy Bundle Resources），XcodeGen 默认会误判为 Sources。
+      - path: CrateApp/Models/Crate.xcdatamodeld
+        buildPhase: resources
     info:
       path: CrateApp/Info.plist
       properties:
