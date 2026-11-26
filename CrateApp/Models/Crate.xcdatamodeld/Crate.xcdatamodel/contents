@@ -32,6 +32,6 @@
         <attribute name="relativePath" optional="NO" attributeType="String" defaultValueString=""/>
         <attribute name="title" optional="YES" attributeType="String"/>
         <attribute name="year" optional="YES" attributeType="Integer 16" usesScalarValueType="YES"/>
-        <relationship name="playlistItems" optional="YES" toMany="YES" deletionRule="Nullify" destinationEntity="PlaylistItem" inverseName="track" inverseEntity="PlaylistItem"/>
+        <relationship name="playlistItems" optional="YES" toMany="YES" deletionRule="Cascade" destinationEntity="PlaylistItem" inverseName="track" inverseEntity="PlaylistItem"/>
     </entity>
 </model>
