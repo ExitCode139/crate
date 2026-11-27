@@ -3,9 +3,8 @@ import Combine
 
 /// 曲库文件夹 + 扫描原语（纯文件系统层，不碰 Core Data——reconcile 结果落库是 Task 5 的事）。
 ///
-/// 注意：startMonitoring/stopMonitoring/onLibraryChanged 暂未实现——brief 指定的
-/// `FileManager.startMonitoringUbiquitousItemChanges(at:)` 在 iOS 26.2 SDK（Xcode 26.3）中已不存在，
-/// 替代机制待 controller 裁决（见 task-3-report.md）。
+/// 注意：startMonitoring/stopMonitoring/onLibraryChanged 推迟到 Task 5——controller 裁决 R12：监控接线归 Task 5；
+/// brief 指定的 `FileManager.startMonitoringUbiquitousItemChanges(at:)` 在本 SDK（iOS 26.2 / Xcode 26.3）中不存在。
 @MainActor
 final class LibraryStore: ObservableObject {
 
