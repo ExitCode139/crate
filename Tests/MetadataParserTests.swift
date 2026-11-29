@@ -2,7 +2,7 @@ import XCTest
 @testable import CrateApp
 
 /// 元数据解析器单元测试：fixture 字节在测试代码里手工构造（不依赖外部文件），
-/// 覆盖 ID3v2.4 / UTF-16 编码 / WAV INFO / MP4 ilst / 文件名回退。
+/// 覆盖 ID3v2.3/2.4 / UTF-16 编码 / WAV INFO / MP4 ilst / 畸形 box 回退 / 文件名回退。
 final class MetadataParserTests: XCTestCase {
 
     private var tempDir: URL!
@@ -57,6 +57,30 @@ final class MetadataParserTests: XCTestCase {
         XCTAssertEqual(meta.title, title)
     }
 
+    /// ID3v2.3：帧大小为 plain 32-bit BE（非 syncsafe）→ TIT2 正确解码、不触发回退。
+    /// 字节按规格逐字手工转录（26B = 头 10B + TIT2 帧 16B），不经过 v2.4 构造器。
+    func test_id3v23_plainFrameSize() throws {
+        let header = Data([
+            0x49, 0x44, 0x33,   // "ID3"
+            0x03, 0x00,         // major version = 3, revision = 0
+            0x00,               // flags
+            0x00, 0x00, 0x00, 0x10 // syncsafe tag size = 16
+        ])
+        let frame = Data([
+            0x54, 0x49, 0x54, 0x32,  // "TIT2"
+            0x00, 0x00, 0x00, 0x06,  // plain 32-bit BE size = 6
+            0x00, 0x00,              // flags
+            0x00,                    // encoding = latin1
+            0x48, 0x65, 0x6C, 0x6C, 0x6F, // "Hello"
+        ])
+        let fileURL = try writeTemp("Any - Name.mp3", header + frame)
+
+        let meta = MetadataParser.parse(fileURL: fileURL)
+
+        XCTAssertEqual(meta.title, "Hello") // 若误回退文件名会是 "Name"
+        XCTAssertNil(meta.artist)
+    }
+
     // MARK: - WAV INFO
 
     /// RIFF+fmt+LIST/INFO(INAM/IART/IPRD/ICRD) → 字段相等（INAM 带尾 NUL、IPRD 带首尾空格，验证剥离+trim）。
@@ -84,6 +108,34 @@ final class MetadataParserTests: XCTestCase {
         XCTAssertEqual(meta.title, "Mp4 Title")
         XCTAssertEqual(meta.artist, "Mp4 Artist")
         XCTAssertEqual(meta.coverArtData, jpeg)
+    }
+
+    /// 畸形 64-bit box：size==1 + largesize 高位被置 1（be64 回绕为负 Int）
+    /// → 解析必须及时完成、不得死循环/越界崩溃，回退文件名启发式。
+    func test_mp4_largesizeHighBitSet_fallback() throws {
+        let fileURL = try writeTemp("untagged.m4a",
+                                    be32(1) + Data("moov".utf8)
+                                    + Data([0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+                                    + Data(repeating: 0, count: 8))
+
+        let meta = MetadataParser.parse(fileURL: fileURL)
+
+        XCTAssertEqual(meta.title, "untagged")
+        XCTAssertNil(meta.artist)
+    }
+
+    /// 畸形 64-bit box：size==1 + largesize 越界（2^32 > 剩余缓冲，无回绕）
+    /// → 解析及时完成，回退文件名启发式。
+    func test_mp4_largesizeOversized_fallback() throws {
+        let fileURL = try writeTemp("untagged2.m4a",
+                                    be32(1) + Data("moov".utf8)
+                                    + Data([0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00])
+                                    + Data(repeating: 0, count: 8))
+
+        let meta = MetadataParser.parse(fileURL: fileURL)
+
+        XCTAssertEqual(meta.title, "untagged2")
+        XCTAssertNil(meta.artist)
     }
 
     // MARK: - 文件名回退

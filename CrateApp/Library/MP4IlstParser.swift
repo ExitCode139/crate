@@ -57,8 +57,12 @@ enum MP4IlstParser {
             let contentStart: Int
             let contentEnd: Int
             if size == 1 {
-                // 64-bit largesize 紧随头后
+                // 64-bit largesize 紧随头后。
+                // 防畸形值：高位被置 1 时 be64 回绕为负 Int、超大值越界——
+                // 二者都会让 contentEnd 非法并使 offset 回退（死循环 / 越界崩溃），
+                // 故在此统一拒绝，停止枚举（返回空结果 → 调用方文件名回退）。
                 guard offset + 16 <= end, let largesize = Self.be64(data, at: offset + 8) else { break }
+                guard largesize >= 8, largesize <= (end - offset) else { break }
                 contentStart = offset + 16
                 contentEnd = offset + Int(largesize)
             } else {
