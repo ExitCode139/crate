@@ -124,8 +124,10 @@ final class MetadataParserTests: XCTestCase {
         XCTAssertNil(meta.artist)
     }
 
-    /// 畸形 64-bit box：size==1 + largesize 越界（2^32 > 剩余缓冲，无回绕）
-    /// → 解析及时完成，回退文件名启发式。
+    /// 畸形 64-bit box：size==1 + largesize 越界（2^32 > 剩余缓冲，offset 0，无回绕）。
+    /// 覆盖修复后 guard 上界路径；注意它并非溢出类的回归测试——修复前同样会被
+    /// 既有的 `contentEnd <= end` 拒绝、结果相同；Int 溢出类由
+    /// test_mp4_largesizeOverflowAtNonZeroOffset_fallback 覆盖。
     func test_mp4_largesizeOversized_fallback() throws {
         let fileURL = try writeTemp("untagged2.m4a",
                                     be32(1) + Data("moov".utf8)
@@ -135,6 +137,29 @@ final class MetadataParserTests: XCTestCase {
         let meta = MetadataParser.parse(fileURL: fileURL)
 
         XCTAssertEqual(meta.title, "untagged2")
+        XCTAssertNil(meta.artist)
+    }
+
+    /// 畸形 64-bit box（真回归测试）：先用 size=16 的 dummy box 把遍历推进到
+    /// 非零 offset 16，再在 offset 16 放 size==1 + largesize = 2^63−1（正数、无回绕）。
+    /// 修复前：`contentEnd = 16 + (2^63−1)` 溢出 Int（trap / 回绕致倒走）→ 崩溃或死循环；
+    /// 修复后：guard 上界 `(2^63−1) > (32−16)` 拒绝 → break → 文件名回退。
+    /// 及时完成本身即断言之一（挂起/崩溃会让套件失败）。
+    func test_mp4_largesizeOverflowAtNonZeroOffset_fallback() throws {
+        let fileURL = try writeTemp("untagged3.m4a", Data([
+            // dummy box（size = 16）：遍历推进到 offset 16
+            0x00, 0x00, 0x00, 0x10,
+            0x6A, 0x75, 0x6E, 0x6B,             // "junk"
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            // offset 16 的畸形 box：size==1 + largesize = 2^63−1
+            0x00, 0x00, 0x00, 0x01,
+            0x6D, 0x6F, 0x6F, 0x76,             // "moov"
+            0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        ]))
+
+        let meta = MetadataParser.parse(fileURL: fileURL)
+
+        XCTAssertEqual(meta.title, "untagged3")
         XCTAssertNil(meta.artist)
     }
 
