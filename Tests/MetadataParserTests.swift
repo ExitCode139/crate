@@ -84,8 +84,13 @@ final class MetadataParserTests: XCTestCase {
     // MARK: - WAV INFO
 
     /// RIFF+fmt+LIST/INFO(INAM/IART/IPRD/ICRD) → 字段相等（INAM 带尾 NUL、IPRD 带首尾空格，验证剥离+trim）。
+    /// 字节由共享构造器 WAVFixtures 生成（怪值原样传入，与提取前逐字节一致）。
     func test_wav_infoChunks() throws {
-        let fileURL = try writeTemp("info.wav", wavFixture())
+        let fileURL = try writeTemp("info.wav",
+                                    WAVFixtures.info(title: "Wav Title\0",
+                                                     artist: "Wav Artist",
+                                                     album: "  Wav Album ",
+                                                     year: "2004\0"))
 
         let meta = MetadataParser.parse(fileURL: fileURL)
 
@@ -211,44 +216,6 @@ final class MetadataParserTests: XCTestCase {
     /// ID3v2.4 tag：`ID3` + major(4) + revision(0) + flags(0) + syncsafe tag size + frames。
     private func id3v2Tag(frameData: Data) -> Data {
         Data("ID3".utf8) + [0x04, 0x00, 0x00] + Data(syncsafeBytes(frameData.count)) + frameData
-    }
-
-    // MARK: RIFF/WAVE
-
-    private func le32(_ v: Int32) -> Data {
-        var x = v.littleEndian
-        return withUnsafeBytes(of: &x) { Data($0) }
-    }
-
-    /// RIFF 块：ID(4) + size(4 LE) + payload（奇数 size 补一个 NUL 保持 2 字节对齐）。
-    private func wavChunk(_ id: String, _ payload: Data) -> Data {
-        var d = Data(id.utf8)
-        d.append(le32(Int32(payload.count)))
-        d.append(payload)
-        if payload.count % 2 == 1 {
-            d.append(0)
-        }
-        return d
-    }
-
-    private func wavFixture() -> Data {
-        // fmt 块（PCM mono 44.1kHz 16bit）：解析器不读它，仅为 RIFF 结构完整。
-        let fmt = Data([
-            1, 0,             // audioFormat = PCM
-            1, 0,             // channels
-            44, 0x10, 0x00, 0x00, // sampleRate = 44100
-            0x44, 0xAC, 0x01, 0x00, // byteRate = 88200
-            2, 0,             // blockAlign
-            16, 0,            // bitsPerSample
-        ])
-        let info =
-            wavChunk("INAM", Data("Wav Title\0".utf8))
-            + wavChunk("IART", Data("Wav Artist".utf8))
-            + wavChunk("IPRD", Data("  Wav Album ".utf8))
-            + wavChunk("ICRD", Data("2004\0".utf8))
-        let list = wavChunk("LIST", Data("INFO".utf8) + info)
-        let body = Data("WAVE".utf8) + wavChunk("fmt ", fmt) + list + wavChunk("data", Data(repeating: 0, count: 4))
-        return Data("RIFF".utf8) + le32(Int32(body.count)) + body
     }
 
     // MARK: MP4/M4A
