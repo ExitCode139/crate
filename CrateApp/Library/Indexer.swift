@@ -30,6 +30,13 @@ final class Indexer {
     }
 
     func index() async -> IndexReport {
+        // root 未设置 = 未初始化状态：直接 no-op（与 fetch 失败同防御模式）——
+        // 否则空扫描结果会把全部 active 记录误标 .markMissing。
+        guard let root = store.libraryRootURL else {
+            Self.logger.warning("index() skipped: libraryRootURL 未设置（需先 ensureLibraryFolder）")
+            return IndexReport(upserted: 0, missingMarked: 0, unchanged: 0)
+        }
+
         let scanned = await store.scan()
         let scannedPaths = Set(scanned.map(\.relativePath))
 
@@ -54,15 +61,9 @@ final class Indexer {
             if case let .upsert(file) = op { return file }
             return nil
         }
-        let parsedByPath: [String: ParsedMetadata]
-        if let root = store.libraryRootURL {
-            parsedByPath = await Task.detached(priority: .userInitiated) {
-                Self.parseFiles(upsertFiles, root: root)
-            }.value
-        } else {
-            Self.logger.warning("libraryRootURL 未设置，跳过解析（scan 结果应为空）")
-            parsedByPath = [:]
-        }
+        let parsedByPath: [String: ParsedMetadata] = await Task.detached(priority: .userInitiated) {
+            Self.parseFiles(upsertFiles, root: root)
+        }.value
 
         var upserted = 0
         var missingMarked = 0

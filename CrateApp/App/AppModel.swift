@@ -52,7 +52,9 @@ final class AppModel: ObservableObject {
             phase = .ready
         } else {
             phase = .ready
-            Task { _ = await indexer.index() }   // 静默后台同步
+            // 静默后台同步走与监控事件相同的重入 guard（Fix I-1：防止与 startMonitoring 后
+            // 立即到达的 NSMetadataQuery 事件触发的 index() 并发）。
+            Task { await self.libraryStore.triggerIndex() }
         }
 
         libraryStore.startMonitoring(indexer: indexer)

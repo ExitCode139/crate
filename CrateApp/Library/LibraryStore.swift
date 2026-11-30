@@ -105,11 +105,12 @@ final class LibraryStore: ObservableObject {
     private var metadataQuery: NSMetadataQuery?
     private var queryObserver: NSObjectProtocol?
     /// 重入保护：索引进行中收到的变化事件合并为一次随后的重跑——永不并发两个 index()。
+    /// 唯一入口是 `triggerIndex()`（Fix I-1）：监控事件与启动静默重索引都走它。
     private var reindexInFlight = false
     private var reindexPending = false
 
     /// 启动曲库变化监控（需先设置 libraryRootURL）；重复调用先停后启。
-    /// 每次 `.NSMetadataQueryDidUpdateNotification`（结果变化；本 iOS SDK 无 macOS 的 ResultChanged）→ 合并触发一次 `indexer.index()`。
+    /// 每次 `.NSMetadataQueryDidUpdateNotification`（结果变化；本 iOS SDK 无 macOS 的 ResultChanged）→ 合并触发一次 `triggerIndex()`。
     func startMonitoring(indexer: Indexer) {
         stopMonitoring()
         self.indexer = indexer
@@ -156,24 +157,28 @@ final class LibraryStore: ObservableObject {
         reindexPending = false
     }
 
-    private func handleLibraryChanged() {
+    /// 触发 index() 的唯一入口（Fix I-1 单 chokepoint）：NSMetadataQuery 事件与启动时的静默
+    /// 重索引都走这里，保证永不并发两个 index()（任一触发源）。
+    /// 重入语义不变：索引进行中 → 记 pending 即返回；否则置 in-flight、await index()，
+    /// 完成后清 in-flight；有 pending 则清 pending 并递归一次跟随重跑。
+    func triggerIndex() async {
         guard let indexer else { return }
         if reindexInFlight {
             reindexPending = true
             return
         }
         reindexInFlight = true
-        Task { @MainActor [weak self] in
-            _ = await indexer.index()
-            self?.finishReindex()
-        }
-    }
-
-    private func finishReindex() {
+        _ = await indexer.index()
         reindexInFlight = false
         if reindexPending {
             reindexPending = false
-            handleLibraryChanged()
+            await triggerIndex()
+        }
+    }
+
+    private func handleLibraryChanged() {
+        Task { @MainActor [weak self] in
+            await self?.triggerIndex()
         }
     }
 }

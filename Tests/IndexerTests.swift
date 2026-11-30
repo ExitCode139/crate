@@ -122,6 +122,7 @@ final class IndexerTests: XCTestCase {
     func test_reappearedFileRestored() async throws {
         try writeWav("song-a.wav", title: "Song A", artist: "Artist A", album: "Album", year: "2001")
         _ = await indexer.index()
+        let addedAtBefore = try track(relativePath: "song-a.wav").addedAt   // 恢复是原位更新：addedAt 不应变
 
         try FileManager.default.removeItem(at: tempDir.appendingPathComponent("song-a.wav"))
         let gone = await indexer.index()
@@ -136,6 +137,7 @@ final class IndexerTests: XCTestCase {
         let track = try track(relativePath: "song-a.wav")
         XCTAssertEqual(track.localState, "onDevice")
         XCTAssertEqual(track.title, "Song A v2")
+        XCTAssertEqual(track.addedAt, addedAtBefore)   // 原位恢复不重置 addedAt（首次入库时间不变）
     }
 
     // MARK: - Helpers
