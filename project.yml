@@ -18,6 +18,8 @@ targets:
       # .xcdatamodeld 必须进 Resources（Copy Bundle Resources），XcodeGen 默认会误判为 Sources。
       - path: CrateApp/Models/Crate.xcdatamodeld
         buildPhase: resources
+      # App Group 交接协议（T6）：主 App 与 Share Extension 共享编译。
+      - path: Shared
     info:
       path: CrateApp/Info.plist
       properties:
@@ -46,6 +48,8 @@ targets:
     platform: iOS
     sources:
       - path: CrateShareExt
+      # App Group 交接协议（T6）：主 App 与 Share Extension 共享编译。
+      - path: Shared
     info:
       path: CrateShareExt/Info.plist
       properties:
@@ -55,7 +59,27 @@ targets:
           NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
           NSExtensionAttributes:
             CFBundleAllowMixedLocalizations: true
-            NSExtensionActivationRule: true
+            # 只在共享音频文件时出现（钉死白名单：ruling 9）。
+            NSExtensionActivationRule:
+              SupportedFileTypes:
+                - public.mp3
+                - public.aac-audio
+                - com.apple.coreaudio-format
+                - com.apple.m4a-audio
+                - org.xiph.flac
+                - com.apple.alac-audio
+        # iOS 没有 FLAC/ALAC 的系统 UTI——不声明的话共享面板会把它们过滤掉。
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.xiph.flac
+            UTTypeDescription: FLAC Audio
+            UTTypeConformsTo: [public.audio, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [flac]
+          - UTTypeIdentifier: com.apple.alac-audio
+            UTTypeDescription: ALAC Audio
+            UTTypeConformsTo: [public.audio, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [alac]
     entitlements:
       path: CrateShareExt/CrateShareExt.entitlements
       properties:

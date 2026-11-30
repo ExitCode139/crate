@@ -17,6 +17,11 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var phase: Phase = .onboarding
 
+    /// 导入进度 (已完成文件数, 总数)；nil = 空闲（由 ImportService.onImportProgress 驱动）。
+    @Published private(set) var importProgress: (Int, Int)?
+    /// 导入失败文案（不静默失败）；RootView 绑定中文 alert。nil = 无错误。
+    @Published var importError: String?
+
     /// 必须强持有 indexer（LibraryStore.startMonitoring 是弱引用）。
     private var indexer: Indexer?
     private var started = false
@@ -58,6 +63,67 @@ final class AppModel: ObservableObject {
         }
 
         libraryStore.startMonitoring(indexer: indexer)
+
+        // T6：启动收尾消费 App Group 导入队列（Share Extension 在 App 未运行时放进来的文件）。
+        // 未登录 iCloud 的分支在上方已 return（phase == .onboarding），不会走到这里。
+        await handleForeground()
+    }
+
+    /// launch/foreground 统一入口：消费 App Group 导入队列并导入。
+    /// 未登录 iCloud（.onboarding）→ 不消费，pending 文件原样保留（用户登录后下次自然 pickup）。
+    func handleForeground() async {
+        guard phase != .onboarding else { return }
+        let urls = PendingImports.takeAll()
+        guard !urls.isEmpty else { return }
+        await runImport(sourceURLs: urls)
+    }
+
+    /// ImportButton 入口：picker 已在 didPick 同步上下文复制到 app-temp staging，这里执行导入。
+    func importPickedFiles(stagingURLs: [URL]) async {
+        guard !stagingURLs.isEmpty else { return }
+        await runImport(sourceURLs: stagingURLs)
+    }
+
+    // MARK: - 导入执行（队列 / picker 两路共用）
+
+    /// 跑一次导入并管理进度/错误/staging 清理。
+    /// staging 清理语义（ruling 4）：成功 → 删除 staging 文件；失败 → 保留 staging 文件并报错（不静默）。
+    private func runImport(sourceURLs: [URL]) async {
+        importError = nil
+        importProgress = (0, 0)
+        defer { importProgress = nil }
+
+        guard let root = libraryStore.libraryRootURL else {
+            // phase != .onboarding 时 root 必已解析；此分支是防御兜底，显式报错而非静默。
+            importError = "导入失败：曲库尚未就绪"
+            return
+        }
+
+        let service = ImportService(libraryRoot: root)
+        service.onImportProgress = { [weak self] done, total in
+            self?.importProgress = (done, total)
+        }
+        do {
+            try await service.importFiles(at: sourceURLs)
+            cleanupStaging(sourceURLs)
+        } catch {
+            // 失败：staging 文件保留（上面不执行 cleanup），显式报错。
+            importError = "导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 删除 staging 文件；staging 目录清空后顺带删除（best-effort，不动目录内其他内容）。
+    private func cleanupStaging(_ urls: [URL]) {
+        let fileManager = FileManager.default
+        for url in urls {
+            try? fileManager.removeItem(at: url)
+        }
+        if let first = urls.first {
+            let stagingDir = first.deletingLastPathComponent()
+            if (try? fileManager.contentsOfDirectory(atPath: stagingDir.path))?.isEmpty == true {
+                try? fileManager.removeItem(at: stagingDir)
+            }
+        }
     }
 
     /// 库中尚无任何 Track 记录 → 首次索引（走 .indexing 进度页）。

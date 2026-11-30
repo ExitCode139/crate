@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct CrateApp: App {
     @StateObject private var appModel = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -13,11 +14,18 @@ struct CrateApp: App {
                 case .indexing:
                     IndexingView()
                 case .ready:
-                    RootView()
+                    RootView(appModel: appModel)
                 }
             }
             // .task 在 view 出现时启动首次启动流程（start() 幂等，重复出现不会重跑）。
             .task { await appModel.start() }
+            // T6：每次回到前台消费 App Group 导入队列（start() 结尾的调用覆盖 launch 场景）。
+            // handleForeground 在主 actor 串行执行，重复触发安全（takeAll 幂等清空）。
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    Task { await appModel.handleForeground() }
+                }
+            }
         }
     }
 }

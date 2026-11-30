@@ -27,12 +27,61 @@
 			<key>CFBundleAllowMixedLocalizations</key>
 			<true/>
 			<key>NSExtensionActivationRule</key>
-			<true/>
+			<dict>
+				<key>SupportedFileTypes</key>
+				<array>
+					<string>public.mp3</string>
+					<string>public.aac-audio</string>
+					<string>com.apple.coreaudio-format</string>
+					<string>com.apple.m4a-audio</string>
+					<string>org.xiph.flac</string>
+					<string>com.apple.alac-audio</string>
+				</array>
+			</dict>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.share-services</string>
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 	</dict>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>FLAC Audio</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.xiph.flac</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>flac</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>ALAC Audio</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.alac-audio</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>alac</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>
