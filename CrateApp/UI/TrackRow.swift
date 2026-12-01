@@ -186,9 +186,14 @@ struct TrackList: View {
     }
 
     /// 裁决 4："爱" = toggle lovedAt（有 → 取消，无 → 设为现在）。
+    /// 错误绝不静默（F3）：save 失败 → browser.saveError（RootView 的 alert surface 给用户）。
     private func toggleLove(_ track: Track) {
         track.lovedAt = track.lovedAt == nil ? Date() : nil
-        try? browser.context.save()
+        do {
+            try browser.context.save()
+        } catch {
+            browser.saveError = LibraryBrowser.saveFailedMessage
+        }
     }
 
     private func performDelete() {

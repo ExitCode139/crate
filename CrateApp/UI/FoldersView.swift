@@ -28,9 +28,12 @@ struct FoldersView: View {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// 顶层文件夹名；relativePath 无 "/"（根目录散文件）→ "根目录"。
-    private static func topFolder(of track: Track) -> String {
-        guard let first = track.relativePath.split(separator: "/").first else {
+    /// 顶层文件夹名：relativePath 不含 "/"（根目录散文件）→ "根目录"；含 "/" 取首段。
+    /// （F2 修复：旧实现 split(...).first 对无 "/" 的路径也非空，guard-else 不可达，
+    /// 根散文件各自成了"文件夹"。）internal 供 FoldersViewTests 单测钉死，不改生产语义。
+    static func topFolder(of track: Track) -> String {
+        let path = track.relativePath
+        guard path.contains("/"), let first = path.split(separator: "/").first else {
             return rootFolderName
         }
         return String(first)
@@ -83,7 +86,12 @@ struct FolderDetailView: View {
     @ObservedObject var browser: LibraryBrowser
 
     private var tracks: [Track] {
-        browser.tracks.filter { track in
+        // "根目录"组：relativePath 不含 "/"——与 FoldersView.topFolder 的分组口径一致
+        //（F2 邻接修复：旧过滤对 rootFolderName 永不命中，点进"根目录"是空列表）。
+        if folder == FoldersView.rootFolderName {
+            return browser.tracks.filter { !$0.relativePath.contains("/") }
+        }
+        return browser.tracks.filter { track in
             track.relativePath == folder || track.relativePath.hasPrefix(folder + "/")
         }
     }

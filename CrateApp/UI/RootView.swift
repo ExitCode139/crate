@@ -17,14 +17,25 @@ final class LibraryBrowser: ObservableObject {
     @Published private(set) var tracks: [Track] = []
     /// 用户歌单（isSmart == false）；按 name 升序。
     @Published private(set) var userPlaylists: [Playlist] = []
+    /// 保存失败文案（错误绝不静默）：RootView 的 alert 消费；nil = 无错误。
+    /// 沿用 T6 importError 模式；失败后用户可重试（重新触发同一动作）。
+    @Published var saveError: String?
+
+    /// 统一的保存失败文案（中文，说明可重试）。
+    static let saveFailedMessage = "保存失败，请稍后重试"
 
     let context: NSManagedObjectContext
     private let libraryRootURL: URL?
     private var observer: NSObjectProtocol?
 
-    init(appModel: AppModel) {
-        self.context = appModel.mainContext
-        self.libraryRootURL = appModel.libraryRootURL
+    convenience init(appModel: AppModel) {
+        self.init(context: appModel.mainContext, libraryRootURL: appModel.libraryRootURL)
+    }
+
+    /// 轻量构造：直接给上下文（单测用 makeTestingStack()；生产走 init(appModel:)）。
+    init(context: NSManagedObjectContext, libraryRootURL: URL? = nil) {
+        self.context = context
+        self.libraryRootURL = libraryRootURL
         refresh()
         observer = NotificationCenter.default.addObserver(
             forName: .NSManagedObjectContextDidSave,
@@ -61,13 +72,20 @@ final class LibraryBrowser: ObservableObject {
     // MARK: - 变更（加入歌单 / 新建歌单，裁决 4）
 
     /// track 加入歌单：orderIndex 追加到末尾。
+    /// 幂等：(playlist, track) 已有 PlaylistItem 则跳过——重复点选 / 跨 session 再加
+    /// 不产生重复行（F1；LibraryBrowserTests 单测钉死）。
     func add(track: Track, to playlist: Playlist) {
+        let request = NSFetchRequest<PlaylistItem>(entityName: "PlaylistItem")
+        request.predicate = NSPredicate(format: "playlist == %@ AND track == %@", playlist, track)
+        let existing = (try? context.count(for: request)) ?? 0
+        guard existing == 0 else { return }
+
         let item = PlaylistItem(context: context)
         item.id = UUID().uuidString
         item.playlist = playlist
         item.track = track
         item.orderIndex = NSNumber(value: nextOrderIndex(of: playlist))
-        try? context.save()
+        save()
     }
 
     /// 新建用户歌单（isSmart = false，smartRule = nil）；有 track 则同时加入。
@@ -81,9 +99,26 @@ final class LibraryBrowser: ObservableObject {
         if let track {
             add(track: track, to: playlist) // save 在 add 里
         } else {
-            try? context.save()
+            save()
         }
         return playlist
+    }
+
+    /// track 已在其中的用户歌单 rowID 集合——"加入歌单" sheet 打开时预载
+    /// （F1：补 session 级 justAdded 的跨 session 盲区）。直接读各歌单 items 关系，无额外 fetch。
+    func memberRows(of track: Track) -> Set<String> {
+        Set(userPlaylists.filter { playlist in
+            (playlist.items as? Set<PlaylistItem>)?.contains { $0.track == track } ?? false
+        }.map(\.rowID))
+    }
+
+    /// 错误绝不静默：save 失败 → saveError（RootView 的 alert surface 给用户，可重试）。
+    private func save() {
+        do {
+            try context.save()
+        } catch {
+            saveError = Self.saveFailedMessage
+        }
     }
 
     private func nextOrderIndex(of playlist: Playlist) -> Int {
@@ -143,12 +178,25 @@ struct RootView: View {
         } message: {
             Text(appModel.importError ?? "")
         }
+        // 保存失败 alert（F3，错误绝不静默）：加入歌单 / 新建歌单 / 爱的 toggle save 失败 → 这里 surface。
+        .alert("保存失败", isPresented: saveErrorShown) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text(browser.saveError ?? LibraryBrowser.saveFailedMessage)
+        }
     }
 
     private var importErrorShown: Binding<Bool> {
         Binding(
             get: { appModel.importError != nil },
             set: { if !$0 { appModel.importError = nil } }
+        )
+    }
+
+    private var saveErrorShown: Binding<Bool> {
+        Binding(
+            get: { browser.saveError != nil },
+            set: { if !$0 { browser.saveError = nil } }
         )
     }
 }
