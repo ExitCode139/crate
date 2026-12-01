@@ -68,7 +68,7 @@ struct TrackInfoSheet: View {
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self) {
                         track.coverArtData = data
-                        try? browser.context.save()
+                        save()
                     }
                     selectedCoverItem = nil
                 }
@@ -82,7 +82,7 @@ struct TrackInfoSheet: View {
             get: { track[keyPath: keyPath] ?? "" },
             set: {
                 track[keyPath: keyPath] = $0.isEmpty ? nil : $0
-                try? browser.context.save()
+                save()
             }
         )
     }
@@ -93,8 +93,18 @@ struct TrackInfoSheet: View {
             get: { track.year.map { String($0.intValue) } ?? "" },
             set: {
                 track.year = Int($0).map(NSNumber.init)
-                try? browser.context.save()
+                save()
             }
         )
+    }
+
+    /// 错误绝不静默（Fix round 1b，与 F3 同原则）：save 失败 → browser.saveError，
+    /// 由 RootView 既有的"保存失败" alert surface 给用户（本 sheet 不重复挂 alert）。
+    private func save() {
+        do {
+            try browser.context.save()
+        } catch {
+            browser.saveError = LibraryBrowser.saveFailedMessage
+        }
     }
 }
