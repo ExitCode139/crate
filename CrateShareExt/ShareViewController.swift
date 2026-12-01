@@ -35,6 +35,8 @@ public class ShareViewController: UIViewController {
 
     private func importAttachments() {
         guard let extensionContext else {
+            // 系统在生产环境总会注入 extension context，此分支实际不可达；
+            // completeRequest 离不开 context，此处无调用可做——分支保留是有意的，不是疏漏（Fix round 1 注释）。
             statusLabel.text = "无法访问共享内容"
             return
         }
@@ -59,6 +61,14 @@ public class ShareViewController: UIViewController {
         guard let fileURL = fileURL(for: provider) else { return false }
         do {
             try PendingImports.add(fileURL: fileURL)
+            // 副本已进 App Group 容器 → 清理本次附件的临时文件与（已空的）临时目录
+            //（Fix round 1：旧实现从不删临时副本，共享一个 200MB FLAC 会在 temp 留 200MB 重复直到系统回收）。
+            let fileManager = FileManager.default
+            try? fileManager.removeItem(at: fileURL)
+            let tempDir = fileURL.deletingLastPathComponent()
+            if (try? fileManager.contentsOfDirectory(atPath: tempDir.path))?.isEmpty == true {
+                try? fileManager.removeItem(at: tempDir)
+            }
             return true
         } catch {
             return false

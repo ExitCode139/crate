@@ -40,6 +40,21 @@ enum PendingImports {
     static func takeAll() -> [URL] {
         let pending = pendingDirectory()
         let fileManager = FileManager.default
+
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: pending,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: []
+        ) else {
+            return []
+        }
+        // 队列无常规文件 → 直接 []，不创建 staging 目录（Fix round 1：旧实现先建目录再查队列，
+        // 空队列的每次 foreground 都会在 app-temp 留下一个空目录）。
+        let files = entries.filter {
+            (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        }
+        guard !files.isEmpty else { return [] }
+
         let staging = fileManager.temporaryDirectory
             .appendingPathComponent("Crate-ImportStaging-\(UUID().uuidString)", isDirectory: true)
         do {
@@ -49,18 +64,8 @@ enum PendingImports {
             return []
         }
 
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: pending,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: []
-        ) else {
-            return []
-        }
-
         var moved: [URL] = []
-        for entry in entries {
-            guard let values = try? entry.resourceValues(forKeys: [.isRegularFileKey]),
-                  values.isRegularFile == true else { continue }
+        for entry in files {
             let destination = staging.appendingPathComponent(entry.lastPathComponent)
             if (try? fileManager.moveItem(at: entry, to: destination)) != nil {
                 moved.append(destination)

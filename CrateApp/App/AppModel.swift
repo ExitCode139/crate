@@ -71,8 +71,13 @@ final class AppModel: ObservableObject {
 
     /// launch/foreground 统一入口：消费 App Group 导入队列并导入。
     /// 未登录 iCloud（.onboarding）→ 不消费，pending 文件原样保留（用户登录后下次自然 pickup）。
+    /// 显式 @MainActor（Fix round 1）：其内（含 runImport）的 @Published 写入全部在主 actor 发生。
+    @MainActor
     func handleForeground() async {
         guard phase != .onboarding else { return }
+        // 重入防护（Fix round 1）：导入进行中（importProgress 非 nil）不启动第二趟——
+        // 新落地的 pending 文件留在队列，下次 foreground 再取（避免进度/错误状态被第二趟冲掉）。
+        guard importProgress == nil else { return }
         let urls = PendingImports.takeAll()
         guard !urls.isEmpty else { return }
         await runImport(sourceURLs: urls)
@@ -88,9 +93,10 @@ final class AppModel: ObservableObject {
 
     /// 跑一次导入并管理进度/错误/staging 清理。
     /// staging 清理语义（ruling 4）：成功 → 删除 staging 文件；失败 → 保留 staging 文件并报错（不静默）。
+    /// 显式 @MainActor（Fix round 1）：importProgress / importError 的写入全部在主 actor 发生。
+    @MainActor
     private func runImport(sourceURLs: [URL]) async {
         importError = nil
-        importProgress = (0, 0)
         defer { importProgress = nil }
 
         guard let root = libraryStore.libraryRootURL else {
@@ -100,6 +106,14 @@ final class AppModel: ObservableObject {
         }
 
         let service = ImportService(libraryRoot: root)
+        // 全非音频预检（Fix round 1）：批内零白名单音频 → 明确报错 + 清 staging，不调 importFiles
+        //（旧行为：空计划直接静默返回，UI 只闪一下"导入中…"）。
+        guard service.countAudioFiles(in: sourceURLs) > 0 else {
+            importError = "没有可导入的音频文件"
+            cleanupStaging(sourceURLs)
+            return
+        }
+        importProgress = (0, 0)
         service.onImportProgress = { [weak self] done, total in
             self?.importProgress = (done, total)
         }

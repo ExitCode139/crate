@@ -134,6 +134,26 @@ final class ImportServiceTests: XCTestCase {
         }
     }
 
+    /// Fix round 1：覆盖 = atomic overwrite——目标已有不同旧内容时，导入后目标字节 == 源字节
+    ///（断言实际字节相等，非仅大小）。
+    ///（失败路径——复制成功但原子替换失败时原文件完好——无法在真实 FS 上稳定模拟，见 task-6-report。）
+    func test_importOverwritesExistingFile() async throws {
+        let dir = sourceRoot.appendingPathComponent("Mix", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let newData = Data("NEW-BYTES-0123456789-abcdefghijklmnop".utf8)
+        let source = dir.appendingPathComponent("Song.mp3")
+        try newData.write(to: source)
+        // 模拟上次导入留下的旧文件（内容不同）
+        let destination = libraryRoot.appendingPathComponent("Mix/Song.mp3")
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("OLD-BYTES".utf8).write(to: destination)
+
+        let service = ImportService(libraryRoot: libraryRoot)
+        try await service.importFiles(at: [dir])
+
+        XCTAssertEqual(try Data(contentsOf: destination), newData)
+    }
+
     private func assertThrowsAsync(
         _ expression: () async throws -> Void,
         file: StaticString = #filePath, line: UInt = #line
