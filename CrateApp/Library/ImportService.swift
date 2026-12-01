@@ -109,7 +109,9 @@ final class ImportService {
     }
 
     /// 批内白名单音频文件数（目录递归；散文件看扩展名）——"全非音频"预检用（Fix round 1）。
-    /// nonisolated：纯文件系统只读，不碰 actor 状态，可在主 actor 外调用避免卡 UI。
+    /// nonisolated：纯文件系统只读（仅元数据枚举，不读文件内容），不碰 actor 状态。
+    /// 当前唯一调用点（AppModel.runImport）在主 actor 上同步执行——元数据枚举开销可接受；
+    /// 保留 nonisolated 以便曲库变大时移到主 actor 外，不改行为。
     nonisolated func countAudioFiles(in urls: [URL]) -> Int {
         let fileManager = FileManager.default
         var count = 0
@@ -140,8 +142,9 @@ final class ImportService {
         //
         // NSFileCoordinator：与 iCloud Drive 上的其他进程协调读写
         // （源若是 evicted 占位文件会先下载）；写入用默认 options = "更新该 item"。
-        // 注：本 SDK 的 Swift overlay 没有 ObjC 多 URL 版 coordinate(readingFrom:writingTo:)，
-        // 用单 URL 重载实现同等语义；accessor block 内的错误在调用返回后统一抛出。
+        // 注：batch 版 NSFileCoordinator.prepare(forReadingItemsAt:options:writingItemsAt:options:error:byAccessor:)
+        // 是存在的；这里刻意选单文件 overload 是为了逐文件错误粒度（单个文件失败只影响该文件，
+        // 不牵连整批）。accessor block 内的错误在调用返回后统一抛出。
         let writeTarget = fileManager.fileExists(atPath: destination.path)
             ? destDir.appendingPathComponent("crate-import-\(UUID().uuidString)")
             : destination

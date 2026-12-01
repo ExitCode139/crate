@@ -29,6 +29,12 @@ final class AppModel: ObservableObject {
     private let libraryStore = LibraryStore()
     private let persistence = PersistenceController.shared
 
+    /// Core Data 主上下文（T7 浏览层 LibraryBrowser 用）；只读透传，不暴露内部栈。
+    var mainContext: NSManagedObjectContext { persistence.mainContext }
+
+    /// 当前曲库根（T7 删除流程定位 track 本地文件用）；.ready 之前为 nil。
+    var libraryRootURL: URL? { libraryStore.libraryRootURL }
+
     /// 幂等：.task 在 view 重新出现时可能再次调用。
     func start() async {
         guard !started else { return }
@@ -86,6 +92,9 @@ final class AppModel: ObservableObject {
     /// ImportButton 入口：picker 已在 didPick 同步上下文复制到 app-temp staging，这里执行导入。
     func importPickedFiles(stagingURLs: [URL]) async {
         guard !stagingURLs.isEmpty else { return }
+        // 重入防护（T7 C1）：与 handleForeground 同 guard——导入进行中（importProgress 非 nil）
+        // 不启动第二趟。两条导入入口（队列/picker）都必须挡重入。
+        guard importProgress == nil else { return }
         await runImport(sourceURLs: stagingURLs)
     }
 
