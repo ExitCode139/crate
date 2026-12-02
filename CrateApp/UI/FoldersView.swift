@@ -6,6 +6,7 @@ struct FoldersView: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var browser: LibraryBrowser
     @State private var searchText = ""
+    @State private var showStorageSettings = false
 
     static let rootFolderName = "根目录"
 
@@ -75,6 +76,20 @@ struct FoldersView: View {
             }
             // toolbar 必须挂在 NavigationStack 内部（外层不显示，实测确认）——T6 导入按钮（裁决 7）。
             .importToolbar(appModel: appModel)
+            // T8（R9）：存储设置入口齿轮，同处（NavigationStack 内部，D5 规则同上）。
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showStorageSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("存储设置")
+                }
+            }
+            .sheet(isPresented: $showStorageSettings) {
+                StorageSettingsView(appModel: appModel, browser: browser)
+            }
         }
     }
 }

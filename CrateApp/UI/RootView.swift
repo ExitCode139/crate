@@ -184,6 +184,12 @@ struct RootView: View {
         } message: {
             Text(browser.saveError ?? LibraryBrowser.saveFailedMessage)
         }
+        // 存储操作失败 alert（T8，错误绝不静默）：下载/逐出/localState 保存失败 → 这里 surface。
+        .alert("存储错误", isPresented: storageErrorShown) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text(appModel.storageError ?? "")
+        }
     }
 
     private var importErrorShown: Binding<Bool> {
@@ -197,6 +203,13 @@ struct RootView: View {
         Binding(
             get: { browser.saveError != nil },
             set: { if !$0 { browser.saveError = nil } }
+        )
+    }
+
+    private var storageErrorShown: Binding<Bool> {
+        Binding(
+            get: { appModel.storageError != nil },
+            set: { if !$0 { appModel.storageError = nil } }
         )
     }
 }

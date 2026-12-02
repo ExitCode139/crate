@@ -21,6 +21,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var importProgress: (Int, Int)?
     /// 导入失败文案（不静默失败）；RootView 绑定中文 alert。nil = 无错误。
     @Published var importError: String?
+    /// 存储操作失败文案（T8，错误绝不静默）；RootView 绑定中文 alert。nil = 无错误。
+    @Published var storageError: String?
 
     /// 必须强持有 indexer（LibraryStore.startMonitoring 是弱引用）。
     private var indexer: Indexer?
@@ -35,6 +37,16 @@ final class AppModel: ObservableObject {
     /// 当前曲库根（T7 删除流程定位 track 本地文件用）；.ready 之前为 nil。
     var libraryRootURL: URL? { libraryStore.libraryRootURL }
 
+    /// 本地状态跟踪器（T8，R11）：AppModel（@MainActor）持有；曲库根在 start() 成功
+    /// 解析后同步给它，此前 tracker 内部 root 为 nil → 所有入口 no-op，绝不 trap。
+    /// 最小 accessor 同 T7 先例（mainContext / libraryRootURL）。
+    lazy var localStateTracker: LocalStateTracker = LocalStateTracker(
+        mainContext: persistence.mainContext,
+        onStorageError: { [weak self] message in
+            self?.storageError = message
+        }
+    )
+
     /// 幂等：.task 在 view 重新出现时可能再次调用。
     func start() async {
         guard !started else { return }
@@ -48,7 +60,10 @@ final class AppModel: ObservableObject {
 
         // 容器解析/创建失败（nil container）→ 同样停留引导页，永不 crash。
         do {
-            _ = try libraryStore.ensureLibraryFolder()
+            let root = try libraryStore.ensureLibraryFolder()
+            // T8（R11）：曲库根解析成功后同步给 tracker（onboarding 分支已 return，
+            // 走到这里 root 必非 nil）；此前 tracker 的入口全部 no-op。
+            localStateTracker.setLibraryRootURL(root)
         } catch {
             phase = .onboarding
             return
@@ -84,6 +99,9 @@ final class AppModel: ObservableObject {
         // 重入防护（Fix round 1）：导入进行中（importProgress 非 nil）不启动第二趟——
         // 新落地的 pending 文件留在队列，下次 foreground 再取（避免进度/错误状态被第二趟冲掉）。
         guard importProgress == nil else { return }
+        // T8（R6）：恢复路径 piggyback 既有前景触发点（不加第二个 NSMetadataQuery / 轮询 timer）——
+        // 在途下载确认完成（写回 .onDevice）+ "保留在设备"歌单被逐出/缺失的曲目重新下载（幂等）。
+        localStateTracker.reconcile()
         let urls = PendingImports.takeAll()
         guard !urls.isEmpty else { return }
         await runImport(sourceURLs: urls)
