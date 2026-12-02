@@ -54,8 +54,10 @@ final class LocalStateTracker {
     ]
 
     /// track 本地文件的实况状态。
-    /// **永不 throw**（R3 gap）：root 未解析 / URL 不存在 → (.missing, nil)；
-    /// resourceValues 查询失败 → 文件在盘上但无法分类，按 .onDevice 处理（可用性乐观，不 trap）。
+    /// **永不 throw**（R3 gap）：root 未解析 / URL 不存在 / resourceValues 查询失败
+    /// → `probe(for:)` 返回 nil → `(.missing, nil)`。查询失败是罕见错误路径；
+    /// keepOnDevice 对 .missing 经 error sink 上报（绝不静默），播放路径不受影响
+    ///（T10/T12 ensureAvailable 兜底）。
     ///
     /// progress v1 恒为 nil（R12 记录）：`NSURLUbiquitousItemPercentDownloadedKey` 已
     /// API_DEPRECATED、Swift 表面移除；唯一剩余进度途径是 NSMetadataQuery——R6 禁止
