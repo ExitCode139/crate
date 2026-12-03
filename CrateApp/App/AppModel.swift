@@ -1,6 +1,8 @@
+import AVFoundation
 import Combine
 import CoreData
 import Foundation
+import os
 
 /// 应用生命周期状态机：首次启动流程（未登录 iCloud → 引导页；已登录 → 建库 → 首索引 → 监控）。
 ///
@@ -23,6 +25,10 @@ final class AppModel: ObservableObject {
     @Published var importError: String?
     /// 存储操作失败文案（T8，错误绝不静默）；RootView 绑定中文 alert。nil = 无错误。
     @Published var storageError: String?
+    /// 播放失败文案（T10，错误绝不静默）；RootView 绑定中文 alert。nil = 无错误。
+    @Published var playerError: String?
+
+    private nonisolated static let logger = Logger(subsystem: "com.example.crate", category: "AppModel")
 
     /// 必须强持有 indexer（LibraryStore.startMonitoring 是弱引用）。
     private var indexer: Indexer?
@@ -47,10 +53,26 @@ final class AppModel: ObservableObject {
         }
     )
 
+    /// 播放协调器（T10）：持有 AVPlayer 引擎（lazy——首次使用前不创建播放器）；
+    /// AppModel 是 @MainActor，init 与全部入口天然主线程。
+    lazy var player: PlayerCoordinator = PlayerCoordinator(
+        engine: AVPlayerEngine(),
+        store: libraryStore,
+        context: persistence.mainContext
+    )
+
     /// 幂等：.task 在 view 重新出现时可能再次调用。
     func start() async {
         guard !started else { return }
         started = true
+
+        // T10（R6）：后台/锁屏播放能力（AVAudioSession .playback）——放在 iCloud 检查之前，
+        // onboarding 阶段也配置好；失败只记日志（不 trap、不阻塞启动流程）。
+        configureAudioSession()
+        // T10（R7）：播放失败 surface（错误绝不静默）→ RootView 中文 alert。
+        player.onError = { [weak self] message in
+            self?.playerError = message
+        }
 
         // 未登录 iCloud（无 ubiquityIdentityToken）→ 停留引导页。
         guard FileManager.default.ubiquityIdentityToken != nil else {
@@ -172,5 +194,18 @@ final class AppModel: ObservableObject {
         let request = NSFetchRequest<NSFetchRequestResult>(entityName: "Track")
         let count = (try? persistence.mainContext.count(for: request)) ?? 0
         return count == 0
+    }
+
+    /// AVAudioSession 配置（T10，R6）：category .playback + mode .default——
+    /// 解锁后台/锁屏播放（配套 project.yml 的 UIBackgroundModes: audio）。
+    /// 失败只 Logger.error（永不 trap）：session 配置失败不阻塞应用启动。
+    private func configureAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            Self.logger.error("AVAudioSession 配置失败：\(error.localizedDescription)")
+        }
     }
 }

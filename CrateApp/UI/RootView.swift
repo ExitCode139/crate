@@ -190,6 +190,12 @@ struct RootView: View {
         } message: {
             Text(appModel.storageError ?? "")
         }
+        // 播放失败 alert（T10，错误绝不静默）：播放/队列持久化失败 → 这里 surface。
+        .alert("播放错误", isPresented: playerErrorShown) {
+            Button("好", role: .cancel) { }
+        } message: {
+            Text(appModel.playerError ?? "")
+        }
     }
 
     private var importErrorShown: Binding<Bool> {
@@ -210,6 +216,13 @@ struct RootView: View {
         Binding(
             get: { appModel.storageError != nil },
             set: { if !$0 { appModel.storageError = nil } }
+        )
+    }
+
+    private var playerErrorShown: Binding<Bool> {
+        Binding(
+            get: { appModel.playerError != nil },
+            set: { if !$0 { appModel.playerError = nil } }
         )
     }
 }

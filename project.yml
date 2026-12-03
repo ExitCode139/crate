@@ -24,6 +24,9 @@ targets:
       path: CrateApp/Info.plist
       properties:
         CFBundleDisplayName: Crate
+        # T10：后台/锁屏播放（AVAudioSession .playback，AppModel.configureAudioSession）。
+        UIBackgroundModes:
+          - audio
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

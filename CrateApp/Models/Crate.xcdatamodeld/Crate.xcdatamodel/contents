@@ -14,6 +14,10 @@
         <relationship name="playlist" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Playlist" inverseName="items" inverseEntity="Playlist"/>
         <relationship name="track" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Track" inverseName="playlistItems" inverseEntity="Track"/>
     </entity>
+    <entity name="QueueStateRecord" syncable="YES">
+        <attribute name="data" optional="YES" attributeType="Binary"/>
+        <attribute name="id" optional="NO" attributeType="String" defaultValueString="queue"/>
+    </entity>
     <entity name="Track" syncable="YES">
         <attribute name="addedAt" optional="YES" attributeType="Date" usesScalarValueType="NO"/>
         <attribute name="album" optional="YES" attributeType="String"/>

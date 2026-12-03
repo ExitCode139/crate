@@ -62,8 +62,8 @@ final class PersistenceController {
               let model = NSManagedObjectModel(contentsOf: url) else {
             fatalError("Crate.momd not found in main bundle")
         }
-        // T7：三实体全部绑定——T5 只绑 Track；漏绑实体的 managedObjectClassName 默认
-        // "NSManagedObject"，typed fetch（NSFetchRequest<Playlist/PlaylistItem>）下转型直接 crash
+        // T10：四实体全部绑定——T5 只绑 Track；漏绑实体的 managedObjectClassName 默认
+        // "NSManagedObject"，typed fetch（NSFetchRequest<Playlist/PlaylistItem/QueueStateRecord>）下转型直接 crash
         //（与 T5 Crash-A 同根因）。Swift 类名均 @objc(与实体同名)，绑定值 = 实体名。
         for entity in model.entities {
             guard let name = entity.name else { continue }
@@ -74,6 +74,8 @@ final class PersistenceController {
                 entity.managedObjectClassName = "Playlist"
             case "PlaylistItem":
                 entity.managedObjectClassName = "PlaylistItem"
+            case "QueueStateRecord":
+                entity.managedObjectClassName = "QueueStateRecord"
             default:
                 break
             }
