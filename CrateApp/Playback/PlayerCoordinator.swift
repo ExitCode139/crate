@@ -1,6 +1,7 @@
 import Combine
 import CoreData
 import Foundation
+import os
 
 /// 播放协调器（T10，R1 签名钉死）：PlaybackEngine 与 QueueOps 的唯一消费方，T11 UI 的唯一播放入口。
 ///
@@ -22,6 +23,8 @@ final class PlayerCoordinator: ObservableObject {
     /// 播放失败回调（R1 justified addition，默认 nil；R4：错误绝不静默）。
     /// AppModel 接线 → playerError → RootView 中文 alert。
     var onError: ((String) -> Void)?
+
+    private nonisolated static let logger = Logger(subsystem: "com.example.crate", category: "PlayerCoordinator")
 
     private let engine: PlaybackEngine
     private let store: LibraryStore
@@ -131,6 +134,21 @@ final class PlayerCoordinator: ObservableObject {
         persistState()
     }
 
+    // MARK: - 只读透传（T11，R1）
+
+    /// 只读透传（T11 R1 justified addition）：Now Playing UI / 锁屏控制中心读 engine 播放状态，零行为变化。
+    var isPlaying: Bool { engine.isPlaying }
+    var currentTime: TimeInterval { engine.currentTime }
+    var duration: TimeInterval? { engine.duration }
+
+    /// （T11 justified addition，report 披露）NowPlayingController 取当前曲目元数据
+    /// （MPNowPlayingInfoCenter 标题/艺人/专辑/封面）；只读 fetch，零行为变化。
+    func track(withID trackID: String) -> Track? {
+        let request = NSFetchRequest<Track>(entityName: "Track")
+        request.predicate = NSPredicate(format: "id == %@", trackID)
+        return (try? context.fetch(request))?.first
+    }
+
     // MARK: - 内部
 
     /// 自然播完 / skipForward 共用路径（R3）：QueueOps.advance →
@@ -197,7 +215,12 @@ final class PlayerCoordinator: ObservableObject {
         guard let data = (try? context.fetch(request))?.first?.data else {
             return QueueState()
         }
-        return (try? JSONDecoder().decode(QueueState.self, from: data)) ?? QueueState()
+        guard let decoded = try? JSONDecoder().decode(QueueState.self, from: data) else {
+            // T11（R14，T10 评审 M2 转办）：decode 失败不再静默——记日志后重置空态。
+            Self.logger.error("队列状态恢复失败：QueueStateRecord 存储数据无法 decode，重置为空状态")
+            return QueueState()
+        }
+        return decoded
     }
 
     /// 持久化队列状态：encode → fetch-or-create 记录（id = "queue"）→ save。

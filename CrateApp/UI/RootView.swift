@@ -143,6 +143,9 @@ struct RootView: View {
     @ObservedObject var appModel: AppModel
     @StateObject private var browser: LibraryBrowser
 
+    /// Now Playing 全屏 sheet 开关（T11，R4：RootView @State 控制）。
+    @State private var showNowPlaying = false
+
     init(appModel: AppModel) {
         self._appModel = ObservedObject(wrappedValue: appModel)
         self._browser = StateObject(wrappedValue: LibraryBrowser(appModel: appModel))
@@ -172,6 +175,21 @@ struct RootView: View {
                 .background(.regularMaterial, in: Capsule())
                 .padding(.top, 8)
             }
+        }
+        // Mini now-playing bar（T11，R4）：底部 overlay，currentTrackID != nil 时显示；
+        // tap → NowPlayingView 全屏 sheet。TabView 的 tab bar 占据底部安全区，49pt 为
+        // iOS 标准 iPhone tab bar 高度，上移让 mini bar 贴在 tab bar 上方
+        //（手动验证 blocked，见 report；待 T16 确认定位）。
+        .overlay(alignment: .bottom) {
+            MiniNowPlayingBar(player: appModel.player) {
+                showNowPlaying = true
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 49)
+        }
+        // Now Playing 全屏 sheet（T11，R4）。
+        .sheet(isPresented: $showNowPlaying) {
+            NowPlayingView(appModel: appModel, player: appModel.player)
         }
         .alert("导入失败", isPresented: importErrorShown) {
             Button("好", role: .cancel) { }

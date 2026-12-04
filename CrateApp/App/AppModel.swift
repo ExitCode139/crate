@@ -61,6 +61,10 @@ final class AppModel: ObservableObject {
         context: persistence.mainContext
     )
 
+    /// Now Playing 控制器（T11，R1）：player 就绪即创建并 start()（.ready 路径，
+    /// 见 start()；T10 的 lazy player 意图自此被消费，report 披露）。start() 幂等。
+    lazy var nowPlaying: NowPlayingController = NowPlayingController(coordinator: player)
+
     /// 幂等：.task 在 view 重新出现时可能再次调用。
     func start() async {
         guard !started else { return }
@@ -86,6 +90,9 @@ final class AppModel: ObservableObject {
             // T8（R11）：曲库根解析成功后同步给 tracker（onboarding 分支已 return，
             // 走到这里 root 必非 nil）；此前 tracker 的入口全部 no-op。
             localStateTracker.setLibraryRootURL(root)
+            // T11（R1）：player 就绪即创建 NowPlayingController 并 start()（与 tracker
+            // 初始化同处）——锁屏/控制中心 + 进度推送自此生效；start() 幂等。
+            nowPlaying.start()
         } catch {
             phase = .onboarding
             return

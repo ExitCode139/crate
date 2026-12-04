@@ -98,7 +98,8 @@ struct TrackRow: View {
 
 // MARK: - 可复用 track 列表（四个 tab 共用）
 
-/// track 列表组件（T7）：行 + 长按菜单（裁决 4 四项）+ 信息 sheet + 加入歌单 sheet + 删除确认。
+/// track 列表组件（T7；T11 接入播放）：行 tap 起播 + 长按菜单（T11 播放三项 + 裁决 4 四项）
+/// + 信息 sheet + 加入歌单 sheet + 删除确认。
 /// 歌曲/专辑/歌单/文件夹四个 tab 的列表都用它，交互行为一处定义。
 struct TrackList: View {
     let tracks: [Track]
@@ -120,9 +121,29 @@ struct TrackList: View {
         List(tracks, id: \.rowID) { track in
             TrackRow(track: track)
                 .contentShape(Rectangle())
-                .onTapGesture { infoSelection = Selection(track: track) }
-                // 裁决 4 v1 菜单四项（无播放，T11）：信息 / 加入歌单 / 爱（toggle lovedAt）/ 删除。
+                // T11（R3）：行 tap 起播（track.id nil → no-op）；信息 sheet 移入长按菜单"信息"。
+                .onTapGesture { playNow(track) }
+                // T11（R3）：顶部插入 3 个播放项（播放 / 加入队列 / 下一首播放）；
+                // 既有四项（裁决 4）保序不变：信息 / 加入歌单 / 爱（toggle lovedAt）/ 删除。
                 .contextMenu {
+                    Button {
+                        playNow(track)
+                    } label: {
+                        Label("播放", systemImage: "play.fill")
+                    }
+                    Button {
+                        guard let id = track.id else { return }
+                        appModel.player.enqueue(trackIDs: [id])
+                    } label: {
+                        Label("加入队列", systemImage: "plus.circle")
+                    }
+                    Button {
+                        guard let id = track.id else { return }
+                        appModel.player.playNext(trackID: id)
+                    } label: {
+                        Label("下一首播放", systemImage: "arrow.forward.to.line")
+                    }
+                    Divider()
                     Button {
                         infoSelection = Selection(track: track)
                     } label: {
@@ -183,6 +204,12 @@ struct TrackList: View {
             get: { deleteError != nil },
             set: { if !$0 { deleteError = nil } }
         )
+    }
+
+    /// T11（R3）：行 tap / 菜单"播放" → playNow 立即起播（track.id nil → no-op，不 trap）。
+    private func playNow(_ track: Track) {
+        guard let id = track.id else { return }
+        appModel.player.playNow(trackID: id)
     }
 
     /// 裁决 4："爱" = toggle lovedAt（有 → 取消，无 → 设为现在）。
