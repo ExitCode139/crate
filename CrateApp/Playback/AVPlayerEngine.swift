@@ -21,10 +21,24 @@ final class AVPlayerEngine: PlaybackEngine {
 
     var currentTime: TimeInterval { player.currentTime().seconds }
 
+    /// 增益音量（线性乘子，1 = 不变）（T12，R2）：AVPlayer.volume 钳 0...1
+    /// 无法正增益 → 存 currentVolume 经 AVAudioMix 应用；setter 对当前 item 即时生效。
+    var volume: Float {
+        get { currentVolume }
+        set {
+            currentVolume = newValue
+            if let item = player.currentItem {
+                item.audioMix = Self.makeAudioMix(volume: currentVolume)
+            }
+        }
+    }
+
     var onItemFinished: (() -> Void)?
 
     private let player = AVPlayer()
     private var endObserver: NSObjectProtocol?
+    /// 当前增益线性乘子（默认 1 = 不变）；play(url:) 建新 item / setter 时应用。
+    private var currentVolume: Float = 1
 
     init() {
         // 单观察者 + 身份检查（R2）：替代"每 item 一个观察者"（替换 item 后旧观察者悬空）。
@@ -41,8 +55,11 @@ final class AVPlayerEngine: PlaybackEngine {
     }
 
     /// 从头播单个文件：替换当前 item（旧 item 的播完通知被身份检查挡掉）。
+    /// T12（R2）：replace 前挂增益 mix（currentVolume == 1 → 不挂）。
     func play(url: URL) {
-        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        let item = AVPlayerItem(url: url)
+        item.audioMix = Self.makeAudioMix(volume: currentVolume)
+        player.replaceCurrentItem(with: item)
         player.play()
     }
 
@@ -57,6 +74,18 @@ final class AVPlayerEngine: PlaybackEngine {
             toleranceBefore: .zero,
             toleranceAfter: .zero
         )
+    }
+
+    /// 按指定线性乘子构建 AVAudioMix（T12，R2）。volume == 1（不变）→ nil（不挂 mix）。
+    /// 本 SDK（26.2）无 AVAudioMix(inputs:) / AVAudioMixInputParameters(volume:) 等
+    /// overlay 便捷初始化器（探针核实，R11⑦）→ AVMutable* + setVolume(_:at:)。
+    private static func makeAudioMix(volume: Float) -> AVAudioMix? {
+        guard volume != 1 else { return nil }
+        let parameters = AVMutableAudioMixInputParameters()
+        parameters.setVolume(volume, at: .zero)
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [parameters]
+        return mix
     }
 
     deinit {

@@ -192,6 +192,10 @@ final class PlayerCoordinator: ObservableObject {
         }
         let url = root.appendingPathComponent(track.relativePath)
         track.lastPlayedAt = Date()   // R3a：persistState 的同一次 save 一并落库
+        // T12（R2）：起播前设置增益音量（线性乘子；无分析结果 → 0 dB = ×1）。
+        engine.volume = GainMath.volumeMultiplier(
+            gainDB: track.replayGainDB.map { Float($0.doubleValue) } ?? 0
+        )
         pausedAt = nil
         currentURL = url
         engine.play(url: url)

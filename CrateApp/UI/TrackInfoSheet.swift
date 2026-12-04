@@ -54,6 +54,7 @@ struct TrackInfoSheet: View {
                     LabeledContent("路径", value: track.relativePath)
                     LabeledContent("大小", value: track.formattedSize)
                     LabeledContent("时长", value: track.formattedDuration)
+                    LabeledContent("ReplayGain", value: track.formattedReplayGain)
                 }
             }
             .navigationTitle("歌曲信息")

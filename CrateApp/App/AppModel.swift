@@ -104,12 +104,18 @@ final class AppModel: ObservableObject {
         if isFirstIndex() {
             phase = .indexing
             _ = await indexer.index()
+            // T12（R5①）：首索引完成 → 排队分析（新库 = 全部曲目待分析）。
+            queueReplayGainAnalysis()
             phase = .ready
         } else {
             phase = .ready
             // 静默后台同步走与监控事件相同的重入 guard（Fix I-1：防止与 startMonitoring 后
             // 立即到达的 NSMetadataQuery 事件触发的 index() 并发）。
-            Task { await self.libraryStore.triggerIndex() }
+            Task {
+                await self.libraryStore.triggerIndex()
+                // T12（R5②）：后台重索引完成后排队分析（同一 Task，库状态落定再入队）。
+                self.queueReplayGainAnalysis()
+            }
         }
 
         libraryStore.startMonitoring(indexer: indexer)
@@ -176,6 +182,8 @@ final class AppModel: ObservableObject {
         do {
             try await service.importFiles(at: sourceURLs)
             cleanupStaging(sourceURLs)
+            // T12（R5③）：新文件落地（已复制进曲库）→ 排队分析。
+            queueReplayGainAnalysis()
         } catch {
             // 失败：staging 文件保留（上面不执行 cleanup），显式报错。
             importError = "导入失败：\(error.localizedDescription)"
@@ -194,6 +202,19 @@ final class AppModel: ObservableObject {
                 try? fileManager.removeItem(at: stagingDir)
             }
         }
+    }
+
+    /// T12（R5）：新文件落地后排队 ReplayGain 分析——首索引 / 后台重索引 / 导入成功
+    /// 三个触发点共用此 helper。监控重索引有意不接线（v1 下次启动/导入 pickup）。
+    /// onStorageError → storageError（中文 alert，错误绝不静默）。
+    private func queueReplayGainAnalysis() {
+        ReplayGainAnalyzer.queueMissing(
+            context: persistence.mainContext,
+            root: libraryStore.libraryRootURL,
+            onStorageError: { [weak self] message in
+                self?.storageError = message
+            }
+        )
     }
 
     /// 库中尚无任何 Track 记录 → 首次索引（走 .indexing 进度页）。

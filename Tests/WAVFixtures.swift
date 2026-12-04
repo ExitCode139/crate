@@ -25,6 +25,30 @@ enum WAVFixtures {
         return Data("RIFF".utf8) + le32(Int32(body.count)) + body
     }
 
+    /// 16-bit PCM mono RIFF/WAVE，data 块为真实正弦 PCM（T12 ReplayGainAnalyzerTests 用——
+    /// analyze 解码 data 块，`info()` 的 4 零字节 data 不可用）。
+    /// 正弦采样 = amplitude·sin(2π·440·t) 量化到 Int16（±32767）。
+    static func pcm(amplitude: Float, duration: TimeInterval, sampleRate: Double = 44100) -> Data {
+        let frameCount = Int((duration * sampleRate).rounded())
+        var samples = [Int16](repeating: 0, count: frameCount)
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            let v = max(-1, min(1, amplitude * Float(sin(2 * .pi * 440 * t))))
+            samples[i] = Int16(v * 32767)
+        }
+        var fmt = Data([
+            1, 0,             // audioFormat = PCM
+            1, 0,             // channels
+        ])
+        fmt.append(le32(Int32(sampleRate)))
+        fmt.append(le32(Int32(sampleRate * 2))) // byteRate = rate × 1ch × 2B
+        fmt.append(Data([2, 0]))   // blockAlign
+        fmt.append(Data([16, 0]))  // bitsPerSample
+        let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        let body = Data("WAVE".utf8) + chunk("fmt ", fmt) + chunk("data", data)
+        return Data("RIFF".utf8) + le32(Int32(body.count)) + body
+    }
+
     private static func le32(_ v: Int32) -> Data {
         var x = v.littleEndian
         return withUnsafeBytes(of: &x) { Data($0) }

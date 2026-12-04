@@ -29,6 +29,7 @@ final class Track: NSManagedObject {
     @NSManaged var lovedAt: Date?
     @NSManaged var playlistItems: NSSet?
     @NSManaged var relativePath: String
+    @NSManaged var replayGainDB: NSNumber?   // ReplayGain dB（T12，R6；NSNumber——同 duration 的原因）
     @NSManaged var title: String?
     @NSManaged var year: NSNumber?   // 同 duration：可选标量用 NSNumber?
 }

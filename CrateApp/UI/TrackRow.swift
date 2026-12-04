@@ -21,6 +21,11 @@ extension Track {
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: fileSize.int64Value, countStyle: .file)
     }
+
+    /// ReplayGain 显示（T12，R6）：未分析 → "—"。
+    var formattedReplayGain: String {
+        replayGainDB.map { String(format: "%+.1f dB", $0.doubleValue) } ?? "—"
+    }
 }
 
 // MARK: - 封面

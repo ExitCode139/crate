@@ -13,9 +13,22 @@ protocol PlaybackEngine: AnyObject {
     /// 总时长（秒）；item 未加载 / 时长未定 → nil（UI 显示占位）。
     var duration: TimeInterval? { get }
     var currentTime: TimeInterval { get }
+    /// 增益音量（线性乘子，1 = 不变）（T12，R2）：ReplayGain 起播前应用。
+    /// AVPlayer.volume 钳 0...1 无法正增益，引擎实现经 AVAudioMix 应用。
+    var volume: Float { get set }
     func play(url: URL)
     func pause()
     func seek(to seconds: TimeInterval)
     /// 自然播完回调（非手动 skip）；nil = 未监听。
     var onItemFinished: (() -> Void)? { get set }
+}
+
+/// 协议扩展默认实现（T12 设计注记，report 披露）：T10 的 FakeEngine
+///（Tests/PlayerCoordinatorTests，在 T12 范围锁之外）无需改代码即保持 conform；
+/// AVPlayerEngine 提供真实实现。
+extension PlaybackEngine {
+    var volume: Float {
+        get { 1 }
+        set { }
+    }
 }
