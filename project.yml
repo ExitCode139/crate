@@ -28,6 +28,12 @@ targets:
         UIBackgroundModes:
           - audio
         UILaunchScreen: {}
+        # T15（R2）：Siri 媒体意图投递 keys（SDK 实证标准 in-app keys——经
+        # @UIApplicationDelegateAdaptor application(_:handlerFor:) 投递，无需 Intents extension）。
+        INIntentsSupported:
+          - INPlayMediaIntent
+        INSupportedMediaCategories:
+          - INMediaCategoryMusic
         # T14（R1/R7）：CarPlay 模板场景注册。SDK 实证（CarPlay.framework/Headers/
         # CPTemplateApplicationScene.h：role 常量 CPTemplateApplicationSceneSessionRoleApplication
         # + CPTemplateApplicationScene 类 + CPTemplateApplicationSceneDelegate 协议）。

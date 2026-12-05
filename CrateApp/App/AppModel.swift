@@ -138,6 +138,8 @@ final class AppModel: ObservableObject {
             _ = await indexer.index()
             // T12（R5①）：首索引完成 → 排队分析（新库 = 全部曲目待分析）。
             queueReplayGainAnalysis()
+            // T15（R3）：首索引完成 → becomeCurrent 刷新（曲库计数变化）。
+            SiriMediaContext.refresh(on: persistence.mainContext)
             phase = .ready
         } else {
             phase = .ready
@@ -216,6 +218,8 @@ final class AppModel: ObservableObject {
             cleanupStaging(sourceURLs)
             // T12（R5③）：新文件落地（已复制进曲库）→ 排队分析。
             queueReplayGainAnalysis()
+            // T15（R3）：导入成功 → becomeCurrent 刷新（曲库计数变化）。
+            SiriMediaContext.refresh(on: persistence.mainContext)
         } catch {
             // 失败：staging 文件保留（上面不执行 cleanup），显式报错。
             importError = "导入失败：\(error.localizedDescription)"
