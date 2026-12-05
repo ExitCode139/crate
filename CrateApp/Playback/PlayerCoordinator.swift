@@ -187,13 +187,9 @@ final class PlayerCoordinator: ObservableObject {
     /// T13/R5：触发 prefetch（upNext 前 normalAdvance 首）。prefetch == nil → no-op（原同步路径）。
     private func triggerPrefetch() {
         guard let prefetch, !state.upNext.isEmpty else { return }
-        // fetch upNext tracks to get relativePaths
-        let request = NSFetchRequest<Track>(entityName: "Track")
-        request.predicate = NSPredicate(format: "id IN %@", state.upNext)
-        guard let tracks = try? context.fetch(request), !tracks.isEmpty else { return }
-
-        let trackIDs = tracks.compactMap(\.id)  // Track.id is String? → compactMap to [String]
-        prefetch.prefetch(trackIDs: trackIDs, limit: PrefetchLimits.normalAdvance)
+        // T13 fix round 1（I1）：直传 state.upNext（已是有序 [String]）——
+        // 删冗余 fetch（M1 同点消解），触发点不再丢失队列顺序。
+        prefetch.prefetch(trackIDs: state.upNext, limit: PrefetchLimits.normalAdvance)
     }
 
     /// 解析 track 文件 URL 并起播。失败路径（R4）：不 play + onError + stop 语义

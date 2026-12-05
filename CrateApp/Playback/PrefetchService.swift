@@ -61,10 +61,13 @@ final class PrefetchService {
         // fetch tracks by IDs
         let request = NSFetchRequest<Track>(entityName: "Track")
         request.predicate = NSPredicate(format: "id IN %@", trackIDs)
-        guard let tracks = try? context.fetch(request), !tracks.isEmpty else {
+        guard let fetched = try? context.fetch(request), !fetched.isEmpty else {
             Self.logger.debug("prefetch：fetch miss（trackIDs 为空或 fetch 失败）")
             return
         }
+        // T13 fix round 1（I1）：按 trackIDs 传入序重排——Core Data fetch 顺序不定，
+        // 调用方 trackIDs（= state.upNext，有序）才是 selection"前 limit 个"的权威序。
+        let tracks = Self.reorderTracks(fetched, byIDs: trackIDs)
 
         // build localStates map (relativePath → state)
         var localStates: [String: TrackLocalState] = [:]
@@ -87,6 +90,18 @@ final class PrefetchService {
 
         // keepOnDevice (best-effort；内部错误经 tracker.onStorageError surface，此处不重复)
         tracker.keepOnDevice(relativePaths: selectedPaths)
+    }
+
+    /// T13 fix round 1（I1）：按 trackIDs 传入序重排 fetch 结果（fetch 顺序不定；
+    /// upNext 序 = 调用方权威序）。不在 trackIDs 的 id → 排尾（稳定排序保持其相对序）。
+    static func reorderTracks(_ fetched: [Track], byIDs trackIDs: [String]) -> [Track] {
+        var indexByID: [String: Int] = [:]
+        for (i, id) in trackIDs.enumerated() where indexByID[id] == nil {
+            indexByID[id] = i   // 重复 id → 首现优先
+        }
+        return fetched.sorted { lhs, rhs in
+            (indexByID[lhs.id ?? ""] ?? Int.max) < (indexByID[rhs.id ?? ""] ?? Int.max)
+        }
     }
 
     // MARK: - ensureAvailable（用户请求路径，R3/R4）
