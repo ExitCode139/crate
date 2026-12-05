@@ -28,6 +28,19 @@ targets:
         UIBackgroundModes:
           - audio
         UILaunchScreen: {}
+        # T14（R1/R7）：CarPlay 模板场景注册。SDK 实证（CarPlay.framework/Headers/
+        # CPTemplateApplicationScene.h：role 常量 CPTemplateApplicationSceneSessionRoleApplication
+        # + CPTemplateApplicationScene 类 + CPTemplateApplicationSceneDelegate 协议）。
+        # SwiftUI 生命周期社区验证模式：manifest 仅声明 CarPlay 角色配置，WindowGroup 主场景
+        # 不受影响（硬门禁：模拟器 launch 验证见 T14 报告）。
+        # $(PRODUCT_MODULE_NAME) 展开先例 = ShareExt NSExtensionPrincipalClass。
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: "$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

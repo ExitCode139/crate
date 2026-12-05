@@ -30,6 +30,19 @@ final class AppModel: ObservableObject {
 
     private nonisolated static let logger = Logger(subsystem: "com.example.crate", category: "AppModel")
 
+    /// T14（R5）：app 级 shared accessor——CarPlay 场景 delegate 经此取 app 所有的
+    /// PlayerCoordinator / mainContext。weak：AppModel 生命周期由 @StateObject 拥有，
+    /// CarPlay 侧绝不延长它；释放后 shared 自动 nil（场景构建空态兜底，不 crash）。
+    private static weak var sharedRef: AppModel?
+
+    /// 共享入口（@MainActor 隔离；CarPlay delegate 在 MainActor.assumeIsolated 内读取——
+    /// UIKit 场景回调主线程投递）。
+    static var shared: AppModel? { sharedRef }
+
+    init() {
+        AppModel.sharedRef = self
+    }
+
     /// 必须强持有 indexer（LibraryStore.startMonitoring 是弱引用）。
     private var indexer: Indexer?
     private var started = false
