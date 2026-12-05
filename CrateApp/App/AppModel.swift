@@ -53,13 +53,26 @@ final class AppModel: ObservableObject {
         }
     )
 
+    /// PrefetchService（T13/R6）：lazy——首次使用前不创建；.ready do 块注入 player.prefetch。
+    lazy var prefetchService = PrefetchService(
+        mainContext: persistence.container.viewContext,
+        tracker: localStateTracker
+    )
+
     /// 播放协调器（T10）：持有 AVPlayer 引擎（lazy——首次使用前不创建播放器）；
     /// AppModel 是 @MainActor，init 与全部入口天然主线程。
-    lazy var player: PlayerCoordinator = PlayerCoordinator(
-        engine: AVPlayerEngine(),
-        store: libraryStore,
-        context: persistence.mainContext
-    )
+    lazy var player: PlayerCoordinator = {
+        let engine = AVPlayerEngine()
+        // T13/R6：wire engine.onError → playerError（T10 M3 didFailToPlay 失败面接线）。
+        engine.onError = { [weak self] message in
+            self?.playerError = message
+        }
+        return PlayerCoordinator(
+            engine: engine,
+            store: libraryStore,
+            context: persistence.mainContext
+        )
+    }()
 
     /// Now Playing 控制器（T11，R1）：player 就绪即创建并 start()（.ready 路径，
     /// 见 start()；T10 的 lazy player 意图自此被消费，report 披露）。start() 幂等。
@@ -90,6 +103,12 @@ final class AppModel: ObservableObject {
             // T8（R11）：曲库根解析成功后同步给 tracker（onboarding 分支已 return，
             // 走到这里 root 必非 nil）；此前 tracker 的入口全部 no-op。
             localStateTracker.setLibraryRootURL(root)
+            // T13/R6：注入 prefetchService 到 player（.ready do 块）。
+            player.prefetch = prefetchService
+            // T13/R4：prefetchService.onError → playerError（错误绝不静默，surface 到 UI）。
+            prefetchService.onError = { [weak self] message in
+                self?.playerError = message
+            }
             // T11（R1）：player 就绪即创建 NowPlayingController 并 start()（与 tracker
             // 初始化同处）——锁屏/控制中心 + 进度推送自此生效；start() 幂等。
             nowPlaying.start()

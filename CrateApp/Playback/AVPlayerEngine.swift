@@ -35,10 +35,21 @@ final class AVPlayerEngine: PlaybackEngine {
 
     var onItemFinished: (() -> Void)?
 
+    /// 播放失败回调（T13/R4，错误绝不静默）：AVPlayerItem didFailToPlay → onError。
+    var onError: ((String) -> Void)?
+
     private let player = AVPlayer()
     private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
+    /// 当前 item 的 status KVO（T13/R4：加载失败兜底面——模拟器实证 failedToPlayToEndTime
+    /// 通知对不可加载文件不触发，status → .failed 才是可靠面）。
+    private var statusObservation: NSKeyValueObservation?
     /// 当前增益线性乘子（默认 1 = 不变）；play(url:) 建新 item / setter 时应用。
     private var currentVolume: Float = 1
+    /// play(url:) 记录的最近播放 URL（T13/R4：失败 surface 取文件名用）。
+    private var lastPlayedURL: URL?
+    /// 已 surface 过失败的 item（通知面与 KVO 面去重——同一 item 只 surface 一次）。
+    private weak var surfacedFailureItem: AVPlayerItem?
 
     init() {
         // 单观察者 + 身份检查（R2）：替代"每 item 一个观察者"（替换 item 后旧观察者悬空）。
@@ -52,13 +63,48 @@ final class AVPlayerEngine: PlaybackEngine {
                   item === self.player.currentItem else { return }
             self.onItemFinished?()
         }
+
+        // T13/R4：didFailToPlay 观察者（照 endObserver 模式：init object:nil queue:.main + 身份检查 + deinit 移除）。
+        // 加载失败面由 play(url:) 的 status KVO 兜底（模拟器实证通知对不可加载文件不触发）；
+        // 两面共用 surfaceFailure，同一 item 去重。
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let item = note.object as? AVPlayerItem,
+                  item === self.player.currentItem else { return }
+            self.surfaceFailure(for: item)
+        }
+    }
+
+    /// T13/R4：失败 surface（通知面与 status KVO 面共用；同一 item 去重只 surface 一次）。
+    /// 文案"播放失败：<文件名>（<error.localizedDescription>）"（R4 钉死）。
+    private func surfaceFailure(for item: AVPlayerItem) {
+        guard item !== surfacedFailureItem else { return }
+        surfacedFailureItem = item
+        let fileName = lastPlayedURL?.lastPathComponent ?? "未知文件"
+        let message = "播放失败：\(fileName)（\(item.error?.localizedDescription ?? "未知错误")）"
+        onError?(message)
     }
 
     /// 从头播单个文件：替换当前 item（旧 item 的播完通知被身份检查挡掉）。
     /// T12（R2）：replace 前挂增益 mix（currentVolume == 1 → 不挂）。
     func play(url: URL) {
+        lastPlayedURL = url   // T13/R4：记录供失败 surface 取文件名。
         let item = AVPlayerItem(url: url)
         item.audioMix = Self.makeAudioMix(volume: currentVolume)
+        // T13/R4：status KVO 兜底——加载失败（status → .failed，模拟器实证）时 surface onError。
+        // KVO 回调线程不定 → 主队列 surface（与通知面 queue: .main 一致）；身份检查挡已替换 item。
+        statusObservation?.invalidate()
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, observed === self.player.currentItem else { return }
+                self.surfaceFailure(for: observed)
+            }
+        }
         player.replaceCurrentItem(with: item)
         player.play()
     }
@@ -92,5 +138,9 @@ final class AVPlayerEngine: PlaybackEngine {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
+        if let failObserver {
+            NotificationCenter.default.removeObserver(failObserver)
+        }
+        statusObservation?.invalidate()
     }
 }

@@ -24,6 +24,10 @@ final class PlayerCoordinator: ObservableObject {
     /// AppModel 接线 → playerError → RootView 中文 alert。
     var onError: ((String) -> Void)?
 
+    /// PrefetchService（T13/R5 justified addition，默认 nil）：nil = 原同步路径；非 nil = 预探分支。
+    /// AppModel .ready do 块注入。
+    var prefetch: PrefetchService?
+
     private nonisolated static let logger = Logger(subsystem: "com.example.crate", category: "PlayerCoordinator")
 
     private let engine: PlaybackEngine
@@ -57,6 +61,8 @@ final class PlayerCoordinator: ObservableObject {
         state = QueueOps.playNow(state, trackID: trackID)
         startPlayback(of: trackID)
         persistState()
+        // T13/R5：触发点 4 处之一——playNow 尾部预探 upNext 前 normalAdvance 首。
+        triggerPrefetch()
     }
 
     /// 追加到队列尾；仅当 current 变化时（空态首首提升）起播，其余零 engine 动作（R3）。
@@ -68,12 +74,16 @@ final class PlayerCoordinator: ObservableObject {
             startPlayback(of: promoted)
         }
         persistState()
+        // T13/R5：触发点 4 处之一——enqueue 尾部预探。
+        triggerPrefetch()
     }
 
     /// 插队首：零 engine 动作（R3，T9 钉死无 current 提升），仅持久化。
     func playNext(trackID: String) {
         state = QueueOps.playNext(state, trackID: trackID)
         persistState()
+        // T13/R5：触发点 4 处之一——playNext 尾部预探（控制器细化披露，plan 只列 3 处）。
+        triggerPrefetch()
     }
 
     /// 暂停/续播切换；无 current track → no-op（零 engine 动作，不 trap）。
@@ -170,11 +180,28 @@ final class PlayerCoordinator: ObservableObject {
             stopPlayback()
         }
         persistState()
+        // T13/R5：触发点 4 处之一——handleAdvance 尾部预探。
+        triggerPrefetch()
+    }
+
+    /// T13/R5：触发 prefetch（upNext 前 normalAdvance 首）。prefetch == nil → no-op（原同步路径）。
+    private func triggerPrefetch() {
+        guard let prefetch, !state.upNext.isEmpty else { return }
+        // fetch upNext tracks to get relativePaths
+        let request = NSFetchRequest<Track>(entityName: "Track")
+        request.predicate = NSPredicate(format: "id IN %@", state.upNext)
+        guard let tracks = try? context.fetch(request), !tracks.isEmpty else { return }
+
+        let trackIDs = tracks.compactMap(\.id)  // Track.id is String? → compactMap to [String]
+        prefetch.prefetch(trackIDs: trackIDs, limit: PrefetchLimits.normalAdvance)
     }
 
     /// 解析 track 文件 URL 并起播。失败路径（R4）：不 play + onError + stop 语义
     /// （fetch miss 不自动 advance，防无限循环）；成功路径 R3a：设 lastPlayedAt
     ///（与 persistState 同一次 save）。
+    ///
+    /// T13/R5：prefetch != nil && localState(for:relativePath) != .onDevice → 预探分支
+    /// （Task { await ensureAvailable → stale guard → 重探 localState == .onDevice else stopPlayback + currentURL = nil；然后播放尾部 }），return。
     private func startPlayback(of trackID: String) {
         let request = NSFetchRequest<Track>(entityName: "Track")
         request.predicate = NSPredicate(format: "id == %@", trackID)
@@ -184,6 +211,32 @@ final class PlayerCoordinator: ObservableObject {
             currentURL = nil
             return
         }
+
+        // T13/R5：预探分支（prefetch != nil && localState != .onDevice）
+        if let prefetch, prefetch.localState(for: track.relativePath) != .onDevice {
+            Task { [weak self] in
+                guard let self else { return }
+                await prefetch.ensureAvailable(trackID)
+                // stale guard：state.currentTrackID == trackID（用户可能已切歌）
+                guard self.state.currentTrackID == trackID else { return }
+                // 重探 localState == .onDevice else stopPlayback + currentURL = nil
+                guard prefetch.localState(for: track.relativePath) == .onDevice else {
+                    self.stopPlayback()
+                    self.currentURL = nil
+                    return
+                }
+                // 播放尾部（同步/异步两路共用）
+                self.playTail(track: track, trackID: trackID)
+            }
+            return
+        }
+
+        // 同步路径：直接播放尾部
+        playTail(track: track, trackID: trackID)
+    }
+
+    /// T13/R5：播放尾部提取为私有函数（含 fetch-miss 错误路径），同步/异步两路共用——避免复制粘贴分叉。
+    private func playTail(track: Track, trackID: String) {
         guard let root = store.libraryRootURL else {
             onError?("播放失败：曲库尚未就绪")
             stopPlayback()

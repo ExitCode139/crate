@@ -270,6 +270,52 @@ final class PlayerCoordinatorTests: XCTestCase {
         XCTAssertEqual(engine.playURLs, [expectedURL(for: "t1")])
     }
 
+    // MARK: - T13 prefetch 接线（R7，+2）
+
+    /// .missing 失败面：prefetch 接线 + track 文件不存在 → ensureAvailable → onError 恰一次含"缺失"+ FakeEngine 零 play。
+    func test_missingTrackSurfacesError() async throws {
+        seedTrack(id: "t1")
+        // 不创建实际文件（relativePath = t1.mp3，但 tempDir/t1.mp3 不存在）→ state(for:) → .missing
+
+        let tracker = LocalStateTracker(mainContext: controller.mainContext, onStorageError: { _ in })
+        tracker.setLibraryRootURL(tempDir)
+        let prefetchService = PrefetchService(mainContext: controller.mainContext, tracker: tracker)
+        // R4：prefetchService.onError → coordinator.onError（错误绝不静默，surface 到 UI）。
+        prefetchService.onError = { [weak self] message in
+            self?.errors.append(message)
+        }
+        coordinator.prefetch = prefetchService
+
+        coordinator.playNow(trackID: "t1")
+
+        // ensureAvailable 是 async，等待其完成（Task.sleep ~300ms yield）
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertEqual(errors.count, 1, ".missing → onError 恰一次")
+        XCTAssertTrue(errors.first?.contains("缺失") == true, "错误文案应含'缺失'，实际：\(errors.first ?? "nil")")
+        XCTAssertTrue(engine.playURLs.isEmpty, ".missing → FakeEngine 零 play")
+    }
+
+    /// .onDevice 快路径：prefetch 接线 + 真实空文件 → 规则1 .onDevice → 同步路径照播。
+    func test_onDeviceFastPathPlaysImmediately() throws {
+        seedTrack(id: "t1")
+        // 创建实际文件（tempDir/t1.mp3）→ state(for:) → probe 成功 → classify 规则1（非 ubiquitous）→ .onDevice
+
+        let fileURL = tempDir.appendingPathComponent("t1.mp3")
+        try Data().write(to: fileURL)  // 空文件即可（coordinator 只解析 URL，不读内容）
+
+        let tracker = LocalStateTracker(mainContext: controller.mainContext, onStorageError: { _ in })
+        tracker.setLibraryRootURL(tempDir)
+        let prefetchService = PrefetchService(mainContext: controller.mainContext, tracker: tracker)
+        coordinator.prefetch = prefetchService
+
+        coordinator.playNow(trackID: "t1")
+
+        // .onDevice → 同步路径（prefetch != nil && localState == .onDevice → 不走 ensureAvailable）
+        XCTAssertEqual(engine.playURLs, [expectedURL(for: "t1")], ".onDevice → 同步路径照播")
+        XCTAssertTrue(errors.isEmpty, ".onDevice → 零错误")
+    }
+
     // MARK: - Helpers
 
     /// seed Track 记录（id 显式；coordinator 只解析 URL 不查文件存在性，无需真实音频文件）。

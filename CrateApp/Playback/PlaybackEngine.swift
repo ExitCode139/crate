@@ -21,6 +21,8 @@ protocol PlaybackEngine: AnyObject {
     func seek(to seconds: TimeInterval)
     /// 自然播完回调（非手动 skip）；nil = 未监听。
     var onItemFinished: (() -> Void)? { get set }
+    /// 播放失败回调（T13/R4，错误绝不静默）；nil = 未监听。
+    var onError: ((String) -> Void)? { get set }
 }
 
 /// 协议扩展默认实现（T12 设计注记，report 披露）：T10 的 FakeEngine
@@ -29,6 +31,11 @@ protocol PlaybackEngine: AnyObject {
 extension PlaybackEngine {
     var volume: Float {
         get { 1 }
+        set { }
+    }
+    /// onError 默认 nil（T13/R4：协议成员，扩展默认保 FakeEngine conform）。
+    var onError: ((String) -> Void)? {
+        get { nil }
         set { }
     }
 }
