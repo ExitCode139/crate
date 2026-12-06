@@ -12,6 +12,9 @@ import UIKit
 /// that does not provide a window"）。
 ///
 /// 硬门禁（R1）：SwiftUI WindowGroup 主场景不受 manifest 影响——模拟器 launch 验证见 T14 报告。
+///
+/// T16（R1 接线）：didConnect 尾部预取 `prefetchService.prefetch(upNext, limit: .carConnect)`——
+/// 只预取不起播（spec 7.5 builder 决定）；PrefetchLimits.carConnect 常量自此兑现（T14 注释待接线）。
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
 
     /// R5：app 所有的 coordinator 强引用（经 AppModel.shared 取用）；零所有权转移、零环
@@ -38,6 +41,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 interfaceController: interfaceController
             )
             interfaceController.setRootTemplate(root, animated: true)
+            // T16（R1 接线，spec 7.5）：车机连接 = 只预取不起播——upNext 前 PrefetchLimits.carConnect 首；
+            // best-effort 零 surface（T13 R3）；upNext 空 / fetch miss → PrefetchService log 返回自然 no-op。
+            appModel.prefetchService.prefetch(
+                trackIDs: appModel.player.state.upNext,
+                limit: PrefetchLimits.carConnect
+            )
         }
     }
 
