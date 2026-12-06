@@ -38,6 +38,16 @@ enum CarPlayTemplates {
             sections: browseSections(coordinator: coordinator, context: context, interfaceController: interfaceController)
         )
         browse.emptyViewTitleVariants = ["曲库为空"]
+        // T17 条目 3："嘿 Siri"入口——两 tab 各加 assistantCellConfiguration
+        // （iOS 15+，CPListTemplate.h L221；position .top + visibility .always +
+        // action .playMedia，CPListTemplate.h L59 init 签名实证）。每模板独立实例
+        // （不共享配置对象）。
+        playlists.assistantCellConfiguration = CPAssistantCellConfiguration(
+            position: .top, visibility: .always, assistantAction: .playMedia
+        )
+        browse.assistantCellConfiguration = CPAssistantCellConfiguration(
+            position: .top, visibility: .always, assistantAction: .playMedia
+        )
         return CPTabBarTemplate(templates: [playlists, browse])
     }
 

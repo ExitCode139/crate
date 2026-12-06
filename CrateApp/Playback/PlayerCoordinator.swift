@@ -159,6 +159,21 @@ final class PlayerCoordinator: ObservableObject {
         return (try? context.fetch(request))?.first
     }
 
+    // MARK: - T17 条目 2 addition（justified addition，report 披露）
+
+    /// "爱" toggle（T17 条目 2）：与 TrackRow/CarPlayTemplates 同口径
+    /// （lovedAt == nil ? Date() : nil）+ save；错误绝不静默 → onError
+    /// （→ playerError → RootView 中文 alert）。NowPlayingController likeCommand 消费
+    /// （锁屏/控制中心"爱"按钮）；避免第三处 inline 重复（brief 条目 2 建议）。
+    func toggleLove(track: Track) {
+        track.lovedAt = track.lovedAt == nil ? Date() : nil
+        do {
+            try context.save()
+        } catch {
+            onError?("保存爱状态失败：\(error.localizedDescription)")
+        }
+    }
+
     // MARK: - 内部
 
     /// 自然播完 / skipForward 共用路径（R3）：QueueOps.advance →

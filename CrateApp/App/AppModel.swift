@@ -91,6 +91,14 @@ final class AppModel: ObservableObject {
     /// 见 start()；T10 的 lazy player 意图自此被消费，report 披露）。start() 幂等。
     lazy var nowPlaying: NowPlayingController = NowPlayingController(coordinator: player)
 
+    // MARK: - T17 条目 1：AVAudioSession 路由/中断自愈状态
+
+    /// 路由/中断观察者 token（configureAudioSession 注册；deinit 移除——仓库先例
+    /// AVPlayerEngine.deinit / NowPlayingController.deinit）。
+    private var audioSessionObservers: [NSObjectProtocol] = []
+    /// 中断续播意图："被中断自动暂停、待自动续播"（brief 条目 1 钉死语义）。
+    private var shouldResumeAfterInterruption = false
+
     /// 幂等：.task 在 view 重新出现时可能再次调用。
     func start() async {
         guard !started else { return }
@@ -263,6 +271,7 @@ final class AppModel: ObservableObject {
     /// AVAudioSession 配置（T10，R6）：category .playback + mode .default——
     /// 解锁后台/锁屏播放（配套 project.yml 的 UIBackgroundModes: audio）。
     /// 失败只 Logger.error（永不 trap）：session 配置失败不阻塞应用启动。
+    /// T17 条目 1：配置后注册路由/中断自愈观察者（start() 幂等 → 不重复注册）。
     private func configureAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
@@ -270,6 +279,115 @@ final class AppModel: ObservableObject {
             try session.setActive(true)
         } catch {
             Self.logger.error("AVAudioSession 配置失败：\(error.localizedDescription)")
+        }
+        registerAudioSessionObservers()
+    }
+
+    /// T17 条目 1：注册 AVAudioSession 路由/中断观察者（block-based token 持有，deinit 移除）。
+    /// queue: .main → 回调在主线程投递；闭包经 MainActor.assumeIsolated 跳入主 actor
+    /// （仓库先例 CarPlayInterfaceController.trackRow handler；brief 条目 1 线程裁决）。
+    private func registerAudioSessionObservers() {
+        let center = NotificationCenter.default
+        audioSessionObservers.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                self?.handleRouteChange(note)
+            }
+        })
+        audioSessionObservers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                self?.handleInterruption(note)
+            }
+        })
+    }
+
+    /// T17 条目 1：路由变化——耳机/蓝牙等"个人输出"拔出（变更后全失）且正在播放 → 暂停
+    /// （不从外放轰出）。判定在纯函数 shouldPauseOnRouteChange（TDD）；
+    /// AVAudioSessionRouteDescription 不可单测构造 → 纯函数取端口类型数组抽象输入。
+    /// "插回 → 自动续播"默认不做（brief 裁决：可能令人意外；report 披露）。
+    private func handleRouteChange(_ note: Notification) {
+        let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey]
+            as? AVAudioSessionRouteDescription
+        let previousPorts = previous?.outputs.map(\.portType) ?? []
+        let currentPorts = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        guard Self.shouldPauseOnRouteChange(previousPorts: previousPorts, currentPorts: currentPorts),
+              player.isPlaying else { return }
+        // 暂停入口：togglePlayPause() 的 isPlaying 守卫路径（brief 条目 1 最小路径，
+        // 不加 PlayerCoordinator pause()/resume()——范围锁 ≤1 justified addition 留给条目 2）。
+        player.togglePlayPause()
+    }
+
+    /// T17 条目 1：中断——began：播放中 → 暂停 + 记续播意图；
+    /// ended：有意图且未播放 → setActive 重新激活 + 续播（尊重 shouldResume：
+    /// 用户自行暂停/无意图 → 不自动续播）。判定纯函数化（TDD）。
+    private func handleInterruption(_ note: Notification) {
+        guard let typeNumber = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber,
+              let type = AVAudioSession.InterruptionType(rawValue: typeNumber.uintValue) else { return }
+        switch type {
+        case .began:
+            if Self.interruptionBegan(isPlaying: player.isPlaying) {
+                player.togglePlayPause()
+                shouldResumeAfterInterruption = true
+            }
+        case .ended:
+            if Self.interruptionEnded(shouldResume: shouldResumeAfterInterruption,
+                                      isPlaying: player.isPlaying) {
+                reactivateAudioSession()
+                player.togglePlayPause()
+            }
+            shouldResumeAfterInterruption = false
+        @unknown default:
+            break
+        }
+    }
+
+    /// T17 条目 1：中断结束后重新激活 session（setActive(true)；失败只记日志——
+    /// 与 configureAudioSession 同策略，永不 trap）。
+    private func reactivateAudioSession() {
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            Self.logger.error("AVAudioSession 重新激活失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - T17 条目 1 纯函数（TDD；@MainActor 类上的 static → 继承主 actor 隔离，测试类 @MainActor 直调）
+
+    /// "个人输出"端口类型（耳戴/车载/USB 音频）：拔出后音频将改走扬声器 → 应暂停。
+    /// 取 headphones/bluetoothA2DP/carAudio/usbAudio 四类（brief 钉死耳机/蓝牙；
+    /// carAudio/usbAudio 同理——断开即回扬声器，report 披露扩展）。
+    private static let personalOutputPorts: Set<AVAudioSession.Port> = [
+        .headphones, .bluetoothA2DP, .carAudio, .usbAudio,
+    ]
+
+    /// 路由变化暂停判定（T17，纯函数）：变更前存在"个人输出"且变更后全部失去（拔出）→ true；
+    /// 插回/全程扬声器/个人输出仍在/从无个人输出 → false。
+    static func shouldPauseOnRouteChange(previousPorts: [AVAudioSession.Port],
+                                         currentPorts: [AVAudioSession.Port]) -> Bool {
+        let hadPersonalOutput = previousPorts.contains { personalOutputPorts.contains($0) }
+        let hasPersonalOutput = currentPorts.contains { personalOutputPorts.contains($0) }
+        return hadPersonalOutput && !hasPersonalOutput
+    }
+
+    /// 中断 began 判定（T17，纯函数）：返回新续播意图值——仅"播放中被中断自动暂停"
+    /// 才记录意图（true）；用户已自行暂停 → 不记录（false）→ ended 尊重 shouldResume 不续播。
+    static func interruptionBegan(isPlaying: Bool) -> Bool {
+        isPlaying
+    }
+
+    /// 中断 ended 判定（T17，纯函数）：有意图且当前未播放 → 自动续播（true）。
+    /// 无意图（用户自行暂停/手动暂停过）→ 不续播；已在播放（中断期间已恢复）→ 不双重续播。
+    static func interruptionEnded(shouldResume: Bool, isPlaying: Bool) -> Bool {
+        shouldResume && !isPlaying
+    }
+
+    deinit {
+        // T17：移除 AVAudioSession 观察者（仓库先例：AVPlayerEngine.deinit / NowPlayingController.deinit）。
+        for observer in audioSessionObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 }

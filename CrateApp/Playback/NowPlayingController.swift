@@ -177,11 +177,25 @@ final class NowPlayingController {
             return .success
         }
 
+        // T17 条目 2（RCC"爱"）：锁屏/控制中心"爱"按钮 → toggle lovedAt（TrackRow 同口径，
+        // 经 PlayerCoordinator.toggleLove）；save 错误经 onError → playerError → RootView alert
+        //（错误绝不静默）。isActive 回写由 syncCommandStates 每 tick 同步（≤1s 滞后）。
+        center.likeCommand.localizedTitle = "喜欢"
+        center.likeCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self,
+                      let trackID = self.coordinator.state.currentTrackID,
+                      let track = self.coordinator.track(withID: trackID) else { return }
+                self.coordinator.toggleLove(track: track)
+            }
+            return .success
+        }
+
         // 初始状态同步（后续由 tick 同步）。
         syncCommandStates()
     }
 
-    /// shuffle/repeat 命令状态显示同步（控制中心"正在播放"卡片按钮态）：
+    /// shuffle/repeat/like 命令状态显示同步（控制中心"正在播放"卡片按钮态）：
     /// 状态属性为 currentShuffleType / currentRepeatType（SDK 头 MPRemoteCommand.h）。
     private func syncCommandStates() {
         let center = MPRemoteCommandCenter.shared()
@@ -193,6 +207,17 @@ final class NowPlayingController {
             center.changeRepeatModeCommand.currentRepeatType = .all
         case .one:
             center.changeRepeatModeCommand.currentRepeatType = .one
+        }
+        // T17 条目 2：like 按钮态同步——isEnabled = 有当前曲目；isActive = lovedAt 非 nil
+        // （App 内 TrackRow toggle 后 ≤1s 同步，锁屏态与 App 内一致）。lovedAt 可在
+        // currentTrackID 不变时变化 → 不能按 trackID 缓存，每 tick fetch 一次
+        // （小库规模、主 context；CarPlay R6 同披露口径，report 披露）。
+        if let trackID = coordinator.state.currentTrackID,
+           let track = coordinator.track(withID: trackID) {
+            center.likeCommand.isEnabled = true
+            center.likeCommand.isActive = track.lovedAt != nil
+        } else {
+            center.likeCommand.isEnabled = false
         }
     }
 }
