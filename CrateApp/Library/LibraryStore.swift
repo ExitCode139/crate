@@ -12,6 +12,8 @@ final class LibraryStore: ObservableObject {
     enum LibraryError: Error, Equatable {
         /// iCloud Drive 不可用（未登录 iCloud / 无默认容器）。
         case icloudNotSignedIn
+        /// 本地曲库根不可用（Documents 目录解析失败；仅 -UITestSeed 播种路径可能触发）。
+        case localLibraryRootUnavailable
     }
 
     @Published var libraryRootURL: URL?
@@ -30,6 +32,19 @@ final class LibraryStore: ObservableObject {
             throw LibraryError.icloudNotSignedIn
         }
         let crateURL = containerURL.appendingPathComponent("Crate", isDirectory: true)
+        try fileManager.createDirectory(at: crateURL, withIntermediateDirectories: true)
+        libraryRootURL = crateURL
+        return crateURL
+    }
+
+    /// 可测性钩子 B（自动化测试系统 Task 3）：以 app 容器内 `Documents/Crate-Test` 为曲库根
+    /// （本地目录，不依赖 ubiquity 容器）。仅 AppModel 的 -UITestSeed 播种分支调用；
+    /// 生产路径（ensureLibraryFolder）不受影响。
+    func ensureLocalLibraryFolder() throws -> URL {
+        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            throw LibraryError.localLibraryRootUnavailable
+        }
+        let crateURL = documentsURL.appendingPathComponent("Crate-Test", isDirectory: true)
         try fileManager.createDirectory(at: crateURL, withIntermediateDirectories: true)
         libraryRootURL = crateURL
         return crateURL

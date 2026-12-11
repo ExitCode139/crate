@@ -66,6 +66,13 @@ final class AppModel: ObservableObject {
         }
     )
 
+    /// 可测性钩子 B（自动化测试系统 Task 3）：播种模式标记——start() 的 -UITestSeed
+    /// 分支置 true。`handleForeground()` 据此跳过 App Group 队列消费：
+    /// `PendingImports.pendingDirectory()` 对 App Group 容器 force-unwrap（其注释的
+    /// 前提「已登录 iCloud + 签名可用」在播种模式下不成立——未签名测试构建无该容器，
+    /// 实测 crash）；播种测试不依赖 Share Extension 队列。
+    private var isSeedMode = false
+
     /// PrefetchService（T13/R6）：lazy——首次使用前不创建；.ready do 块注入 player.prefetch。
     lazy var prefetchService = PrefetchService(
         mainContext: persistence.container.viewContext,
@@ -112,15 +119,35 @@ final class AppModel: ObservableObject {
             self?.playerError = message
         }
 
+        // 可测性钩子 B（自动化测试系统 Task 3）：-UITestSeed 环境变量存在时绕过 iCloud 门禁——
+        // 曲库根改用 app 容器内本地目录（不依赖 ubiquity 容器），并把种子目录内白名单音频
+        // 复制进库触发 Indexer。仅带参生效；无参生产路径不变（release 构建无此环境变量）。
+        let seedDir: String? = {
+            guard let value = ProcessInfo.processInfo.environment["UITestSeed"], !value.isEmpty else {
+                return nil
+            }
+            return value
+        }()
+
         // 未登录 iCloud（无 ubiquityIdentityToken）→ 停留引导页。
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            phase = .onboarding
-            return
+        //（播种分支跳过此门禁——本地曲库根，无 iCloud 依赖。）
+        if seedDir == nil {
+            guard FileManager.default.ubiquityIdentityToken != nil else {
+                phase = .onboarding
+                return
+            }
         }
 
         // 容器解析/创建失败（nil container）→ 同样停留引导页，永不 crash。
         do {
-            let root = try libraryStore.ensureLibraryFolder()
+            // 可测性钩子 B：播种分支 → 本地曲库根（Documents/Crate-Test）；否则原 iCloud 容器路径。
+            let root: URL
+            if let seedDir {
+                isSeedMode = true // 播种模式标记（handleForeground 消费，见属性注释）。
+                root = try libraryStore.ensureLocalLibraryFolder()
+            } else {
+                root = try libraryStore.ensureLibraryFolder()
+            }
             // T8（R11）：曲库根解析成功后同步给 tracker（onboarding 分支已 return，
             // 走到这里 root 必非 nil）；此前 tracker 的入口全部 no-op。
             localStateTracker.setLibraryRootURL(root)
@@ -133,6 +160,13 @@ final class AppModel: ObservableObject {
             // T11（R1）：player 就绪即创建 NowPlayingController 并 start()（与 tracker
             // 初始化同处）——锁屏/控制中心 + 进度推送自此生效；start() 幂等。
             nowPlaying.start()
+            // 可测性钩子 B：播种复制——复用 ImportService（plan 按白名单
+            // LibraryStore.audioExtensions 递归过滤，rejection.ape 等白名单外文件自然跳过）；
+            // 失败同样停留引导页（永不 crash）。
+            if let seedDir {
+                try await ImportService(libraryRoot: root)
+                    .importFiles(at: [URL(fileURLWithPath: seedDir)])
+            }
         } catch {
             phase = .onboarding
             return
@@ -173,6 +207,9 @@ final class AppModel: ObservableObject {
     @MainActor
     func handleForeground() async {
         guard phase != .onboarding else { return }
+        // 可测性钩子 B：播种模式跳过 App Group 队列消费——PendingImports.pendingDirectory()
+        // 对 App Group 容器 force-unwrap，未签名测试构建无该容器（实测 crash，见 isSeedMode 注释）。
+        guard !isSeedMode else { return }
         // 重入防护（Fix round 1）：导入进行中（importProgress 非 nil）不启动第二趟——
         // 新落地的 pending 文件留在队列，下次 foreground 再取（避免进度/错误状态被第二趟冲掉）。
         guard importProgress == nil else { return }
