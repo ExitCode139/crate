@@ -115,6 +115,8 @@ final class SmokeUITests: XCTestCase {
 Run: `xcodebuild test -project Crate.xcodeproj -scheme CrateUITests -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO 2>&1 | tail -8`
 Expected: `Executed 1 test, with 0 failures` + TEST SUCCEEDED。（若 tab 文本选择器不中，记录实际可访问性树，Step 4 修。）
 
+> **2026-12-11 裁决（Task 1 实证后）**：无 iCloud 登录时 app 停在 OnboardingView（四 tab 不存在，见 Task 3 Step 1 裁决框）。冒烟语义重定义为**管线不变量**：launch + 主窗口存在 + a11y 树可查询（`test_appLaunches_a11yQueryable`）。四 tab 断言推迟到 Task 6 `test_browseFourTabs_showSeededTracks`（Task 3 播种器绕过门禁后恢复）。
+
 - [ ] **Step 4: 提交**
 
 ```bash
@@ -163,15 +165,17 @@ git commit -m "test: add accessibility identifiers for UI testing"
 
 **Interfaces:**
 - Consumes: Task 5 的 fixtures 目录约定（`TestFixtures/` 路径经 harness 传入）。
-- Produces: app 启动参数 `-UITestSeed <dir>`：start() 时若存在该参数，把 `<dir>` 内音频复制进曲库根并触发 Indexer 扫描。**仅带参生效**，生产启动零影响。
+- Produces: app 启动环境 `UITestSeed=<dir>`（XCUITest `launchEnvironment`）：start() 时若存在，**绕过 iCloud 门禁（本地曲库根）**，把 `<dir>` 内音频复制进该根并触发 Indexer 扫描。**仅带参生效**，生产启动零影响。
 
-- [ ] **Step 1: spike 实证曲库根位置**
+- [ ] **Step 1: spike 实证容器路径 + iCloud 门禁阻断点**
 
-模拟器无 iCloud 登录时曲库根回落到本地目录。先跑 app（Task 1 冒烟），用 `xcrun simctl get_app_container booted com.example.crate data` 取容器路径，`find` 定位曲库根（Documents/Application Support 下）。**记录实际路径到 Task 3 报告**（决定播种目标）。
+> ⚠️ **2026-12-11 Task 1 实证裁决**：原计划假设「模拟器无 iCloud 登录时曲库根回落到本地目录」**不成立**——实际 app 停在 OnboardingView（`AppModel.swift` ubiquityIdentityToken 门禁 → `.onboarding`），`LibraryStore.ensureLibraryFolder()` 无 ubiquity 容器直接 throw `.icloudNotSignedIn`，**无本地回落**。故 Step 2 必须处理门禁。
 
-- [ ] **Step 2: AppModel 加播种分支**
+先跑 app（Task 1 冒烟），用 `xcrun simctl get_app_container booted com.example.crate data` 取容器路径，`find` + a11y dump 确认 onboarding 阻断点。**记录实际路径到 Task 3 报告**（决定播种目标 + 门禁绕过实现）。
 
-`start()` 顶部：`if let seedPath = ProcessInfo.processInfo.environment["UITestSeed"] ?? UserDefaults 之外的启动参数 {"-UITestSeed"} 取值`，非空 → 复制 `<seedPath>` 内白名单格式音频到曲库根 → 触发 Indexer。**带参才执行**；无参走原路径。
+- [ ] **Step 2: AppModel 加播种 + 门禁绕过分**
+
+`start()` 顶部：`ProcessInfo.processInfo.environment["UITestSeed"]` 取值（XCUITest `launchEnvironment` 注入），非空 → **① 跳过 ubiquityIdentityToken 门禁**（直达 `.ready`，不进 `.onboarding`）**② 曲库根改用本地目录**（如 app 容器下 `Documents/Crate-Test`；实现者定，须在容器内、不依赖 ubiquity 容器）→ 复制 `<seedPath>` 内白名单格式音频到该根 → 触发 Indexer。**带参才执行**；无参走原路径（生产零影响——release 构建无此环境变量）。
 
 - [ ] **Step 3: 写 seed 验证 UI 测试（先 FAIL）**
 
