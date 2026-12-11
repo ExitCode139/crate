@@ -5,6 +5,9 @@ name: Crate
 # - CrateApp/CrateShareExt：还原原隐式 scheme 语义（CrateApp test action 保留
 #   CrateTests，README"全量测试"= -scheme CrateApp test 不变）。
 # - CrateTests/CrateUITests：新增测试 scheme，build action 同时含被测 app。
+# 另两个 xcodegen 显式 scheme 坑（Task 1 实证，2026-12-11）：
+# - 显式 scheme 的 build 段必填——缺了报 `Decoding failed at "build": Nothing found`。
+# - test.targets 必须是 YAML 列表（`- 项`），写成字典会解码失败。
 schemes:
   CrateApp:
     build:
