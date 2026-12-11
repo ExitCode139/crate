@@ -85,12 +85,14 @@ struct NowPlayingView: View {
                         Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.system(size: 56))
                     }
+                    .a11y(A11yID.nowPlayingPlay)
                     Button {
                         player.skipForward()
                     } label: {
                         Image(systemName: "forward.fill")
                             .font(.title)
                     }
+                    .a11y(A11yID.nowPlayingNext)
                 }
                 .disabled(player.state.currentTrackID == nil)
 
@@ -122,6 +124,8 @@ struct NowPlayingView: View {
                             .font(.title2)
                             .foregroundStyle(isLoved ? .red : .primary)
                     }
+                    // Task 2：爱按钮标识（UI 测试选择器）。
+                    .a11y(A11yID.nowPlayingLove)
                     .disabled(currentTrack == nil)
 
                     AirPlayPickerView()

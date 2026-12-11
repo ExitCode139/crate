@@ -20,6 +20,8 @@ struct ImportButton: View {
         } label: {
             Label("导入", systemImage: "square.and.arrow.down")
         }
+        // Task 2：导入按钮标识（UI 测试选择器）。
+        .a11y(A11yID.importButton)
         // 透明宿主 VC 挂在按钮背后，负责从 window 内 present document picker。
         .background(
             DocumentPickerRepresentable(isPresenting: $presentPicker) { stagedURLs in

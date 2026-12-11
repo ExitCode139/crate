@@ -153,14 +153,19 @@ struct RootView: View {
 
     var body: some View {
         TabView {
+            // tab 标识挂在 .tabItem 所在内容视图上（Task 2，UI 测试选择器）。
             TracksListView(appModel: appModel, browser: browser)
                 .tabItem { Label("歌曲", systemImage: "music.note") }
+                .a11y(A11yID.tabTracks)
             AlbumsView(appModel: appModel, browser: browser)
                 .tabItem { Label("专辑", systemImage: "opticaldisc") }
+                .a11y(A11yID.tabAlbums)
             PlaylistsView(appModel: appModel, browser: browser)
                 .tabItem { Label("歌单", systemImage: "music.note.list") }
+                .a11y(A11yID.tabPlaylists)
             FoldersView(appModel: appModel, browser: browser)
                 .tabItem { Label("文件夹", systemImage: "folder") }
+                .a11y(A11yID.tabFolders)
         }
         .overlay(alignment: .top) {
             if let (done, total) = appModel.importProgress {

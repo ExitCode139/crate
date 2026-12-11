@@ -126,6 +126,8 @@ struct TrackList: View {
         List(tracks, id: \.rowID) { track in
             TrackRow(track: track)
                 .contentShape(Rectangle())
+                // Task 2：行标识（trackID 插值区分行；行 tap = 起播）。
+                .a11y(A11yID.trackRow(trackID: track.rowID))
                 // T11（R3）：行 tap 起播（track.id nil → no-op）；信息 sheet 移入长按菜单"信息"。
                 .onTapGesture { playNow(track) }
                 // T11（R3）：顶部插入 3 个播放项（播放 / 加入队列 / 下一首播放）；
@@ -136,6 +138,7 @@ struct TrackList: View {
                     } label: {
                         Label("播放", systemImage: "play.fill")
                     }
+                    .a11y(A11yID.trackRowPlay(trackID: track.rowID))
                     Button {
                         guard let id = track.id else { return }
                         appModel.player.enqueue(trackIDs: [id])
@@ -165,6 +168,8 @@ struct TrackList: View {
                         Label(track.lovedAt == nil ? "爱" : "取消爱",
                               systemImage: track.lovedAt == nil ? "heart" : "heart.slash")
                     }
+                    // Task 2：爱按钮标识（trackID 插值）。
+                    .a11y(A11yID.trackRowLove(trackID: track.rowID))
                     Divider()
                     Button(role: .destructive) {
                         deleteTarget = Selection(track: track)
