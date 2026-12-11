@@ -1,4 +1,39 @@
 name: Crate
+# 自动化测试系统 Task 1：显式 schemes 段一旦存在，xcodegen 不再生成默认 scheme，
+# xcodebuild 也不再为 target 提供隐式 scheme（-scheme CrateApp 会失效，README 的
+# 构建/全量测试命令依赖它）。故四个 scheme 全部显式声明：
+# - CrateApp/CrateShareExt：还原原隐式 scheme 语义（CrateApp test action 保留
+#   CrateTests，README"全量测试"= -scheme CrateApp test 不变）。
+# - CrateTests/CrateUITests：新增测试 scheme，build action 同时含被测 app。
+schemes:
+  CrateApp:
+    build:
+      targets:
+        CrateApp: all
+    run: {}
+    test:
+      targets:
+        - CrateTests
+  CrateShareExt:
+    build:
+      targets:
+        CrateShareExt: all
+  CrateTests:
+    build:
+      targets:
+        CrateTests: all
+        CrateApp: all
+    test:
+      targets:
+        - CrateTests
+  CrateUITests:
+    build:
+      targets:
+        CrateUITests: all
+        CrateApp: all
+    test:
+      targets:
+        - CrateUITests
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
@@ -118,5 +153,17 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.crate.tests
+    dependencies:
+      - target: CrateApp
+  # 自动化测试系统 Task 1：UI 测试 target（bundle.ui-testing，依赖 CrateApp）。
+  # 后续旅程测试继承 UITests/CrateUITests.swift 基类。
+  CrateUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.crate.uitests
     dependencies:
       - target: CrateApp
