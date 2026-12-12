@@ -6,7 +6,7 @@ import XCTest
 ///
 /// 实况裁决（probe dump 实证，证据 = task-7-report.md + probe 转储）：
 /// - **无 Up Next 队列 UI**：队列顺序的用户可见见证 = NowPlaying「下一首」按钮 +
-///   sheet 标题/mini bar 标题序列。竞态消除：起播后等 3s fixture 自然播完（.stop 保留
+///   sheet 标题序列。竞态消除：起播后轮询 sheet 播放按钮 label 见证 .stop（保留
 ///   current/upNext）再做队列操作——「播完吃掉已入队曲目」不可能发生。
 /// - **爱状态见证** = 行菜单文案（爱 ↔ 取消爱，identifier 选择器实证可用）+
 ///   「我爱的」智能歌单成员。行内 heart.fill 图标与 sheet 心形**不进 a11y 树**
@@ -217,6 +217,18 @@ final class PlaybackJourneyTests: CrateUITests {
         return button.label
     }
 
+    /// 轮询播放按钮 label 等于目标（停止态见证：`.stop` → isPlaying=false → "Play"）。
+    /// 超时返回 false。背景同 pollPlayButtonLabelChange（1s tick 滞后，禁固定 sleep）。
+    private func waitForPlayButtonLabel(_ target: String, timeout: TimeInterval = 8) -> Bool {
+        let button = app.buttons["nowPlaying.play"]
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if button.exists && button.label == target { return true }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return button.exists && button.label == target
+    }
+
     /// sheet 标题断言：带 track 名的 staticText 且 frame 水平居中（sheet 标题居中于屏幕；
     /// 列表行/mini bar 标题左对齐——midX 区分，probe 实证：sheet 标题 midX ≈ 屏宽/2）。
     private func sheetTitleIs(_ name: String, timeout: TimeInterval = 10) -> Bool {
@@ -238,17 +250,16 @@ final class PlaybackJourneyTests: CrateUITests {
     }
 
     /// 关闭 NowPlaying sheet：xmark 关闭按钮（identifier 实证 'xmark.circle.fill'；
-    /// label "Close"）。兜底 = 顶部下滑 dismiss 手势。
+    /// label "Close"）。identifier 路径已实证恒中；不中 = 显式失败并转储现场
+    /// （review M3：删除从未触发的下滑手势兜底——兜底掩盖失败比显式失败更糟）。
     private func closeNowPlaying(file: StaticString = #filePath, line: UInt = #line) {
         let close = app.buttons["xmark.circle.fill"]
-        if close.waitForExistence(timeout: 3) {
-            close.tap()
-        } else {
-            let window = app.windows.firstMatch
-            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
-            let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
-            start.press(forDuration: 0.3, thenDragTo: end)
+        guard close.waitForExistence(timeout: 3) else {
+            let path = dumpTreeOnFailure("closeNowPlaying-no-xmark")
+            XCTFail("NowPlaying 关闭按钮未出现（树转储：\(path)）", file: file, line: line)
+            return
         }
+        close.tap()
         // 「正在播放」消失 = sheet 关闭。
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
@@ -292,19 +303,40 @@ final class PlaybackJourneyTests: CrateUITests {
     /// 用例 2：队列语义 —「加入队列」= 尾追加、「下一首播放」= 插队首。
     /// 用户可见见证 = sheet 标题序列（Next 推进后的当前曲目）。
     ///
-    /// 竞态消除：起播 sample_a 后等 4s（3s fixture 自然播完 → .stop，current 保留、
-    /// upNext 不动、引擎停——此后队列操作零竞态；起播失败亦不影响，Next 推进与播放状态无关）。
-    /// 顺序证明：先 enqueue(C) 再 playNext(B) → upNext=[B,C] → Next 序列 B→C。
-    /// 若 playNext 误为尾追加（[C,B]）或 enqueue 误为插队首，首个 Next 见证即失败。
+    /// 竞态消除（M1）：起播 A → 开 sheet → 轮询播放按钮 label == "Play"
+    ///（`.stop` 的唯一可见见证——mini bar 标题不反映停止态）→ 关 sheet。
+    /// 全部队列操作在停止态执行；且**先确认停止再入队**——播放中入队会在播完时
+    /// 被 advance 吃掉已入队曲目，污染队列构造。起播失败亦不影响（label 立即 "Play"）。
+    ///
+    /// 语义钉住（I1，本轮 review）：enqueue(C) → enqueue(中文) → playNext(B)。
+    /// 正确语义 upNext = [B, C, 中文] → Next 序列 B → C → 中文。可区分全部实现组合：
+    /// - enqueue 误为插队首 → upNext = [B, 中文, C] → 第二个 Next 见证「中文」≠ sample_c → 败；
+    /// - playNext 误为尾追加 → upNext = [C, 中文, B] → 第一个 Next 见证 C ≠ sample_b → 败；
+    /// - 两者皆误 → upNext = [中文, C, B] → 第一个 Next 即败。
+    /// （原单次 enqueue 版对 enqueue 尾追加 vs 插队首不可区分——两种实现 upNext 同为
+    /// [B, C]——本用例以第二次入队钉住尾追加语义。）
+    ///
+    /// 残余时序注记：第二/三个 Next tap 须落在前一曲 3s 播放窗内（sheetTitleIs 轮询
+    /// 标题出现即返回，实测 tap 间隔 ≪1s，裕度 >3×）。超窗 → 自动 advance 吃掉队首、
+    /// 后续断言见证错曲——属时序性假失败而非语义错误（report 披露）。
     func test_queueSemantics_playNext() {
         seedReady()
 
-        // 起播 A → 等自然播完（stop 保留 current/upNext）。
+        // 起播 A → 开 sheet 轮询停止态（label == "Play"）→ 关 sheet（M1）。
+        // 先确认停止再入队：播放中入队会在播完时被 advance 吃掉。
         tapTrackRow("sample_a")
-        Thread.sleep(forTimeInterval: 4.0)
+        openNowPlaying()
+        XCTAssertTrue(waitForPlayButtonLabel("Play", timeout: 8),
+                      "未在 8s 内见证停止态（播放按钮 label 未变 \"Play\"）")
+        closeNowPlaying()
 
         // 「加入队列」C（尾追加）。
         openTrackMenu("sample_c")
+        tapLabel("加入队列")
+
+        // 第二次「加入队列」中文（I1：钉住尾追加语义——若 enqueue 误为插队首，
+        // 此首将排在 C 之前，第二个 Next 见证即败）。
+        openTrackMenu("中文 测试 曲目")
         tapLabel("加入队列")
 
         // 「下一首播放」B（插队首）。
@@ -322,12 +354,16 @@ final class PlaybackJourneyTests: CrateUITests {
         XCTAssertTrue(sheetTitleIs("sample_b"),
                       "第一次 Next 后当前曲目 != sample_b（playNext 未插队首？）")
 
-        // 第二次 Next → 当前曲目 = sample_c（enqueue 尾追加生效）。
-        // 若 B 在两次 tap 之间播完（3s）→ 自动 advance 至 C，本次 tap → .stop，
-        // 标题仍为 C——两条时间线路见证一致（report 披露）。
+        // 第二次 Next → 当前曲目 = sample_c（enqueue 尾追加生效；
+        // 若 enqueue 误为插队首，upNext=[B,中文,C]，此见证为「中文」→ 败）。
         nextButton.tap()
         XCTAssertTrue(sheetTitleIs("sample_c"),
                       "第二次 Next 后当前曲目 != sample_c（enqueue 尾追加错误？）")
+
+        // 第三次 Next → 当前曲目 = 中文 测试 曲目（第二次入队生效、居尾位）。
+        nextButton.tap()
+        XCTAssertTrue(sheetTitleIs("中文 测试 曲目"),
+                      "第三次 Next 后当前曲目 != 中文 测试 曲目（第二次入队未生效？）")
 
         closeNowPlaying()
     }
