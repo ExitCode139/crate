@@ -63,7 +63,10 @@ final class ImportService {
                 let destinationRoot = libraryRoot.appendingPathComponent(source.lastPathComponent, isDirectory: true)
                 appendAudioFiles(under: source, into: destinationRoot, fileManager: fileManager, items: &items)
             } else if LibraryStore.audioExtensions.contains(source.pathExtension.lowercased()) {
-                // 散文件 → 库根
+                // 散文件 → 库根（仅收普通文件，Fix round B/S1：符号链接跳过——copyFile 会复制
+                // 目标内容，无此 guard 时符号链接种子可把库外内容复制入库；对齐 whitelistedAudioFiles）
+                guard let values = try? source.resourceValues(forKeys: [.isRegularFileKey]),
+                      values.isRegularFile == true else { continue }
                 items.append(ImportItem(
                     source: source,
                     destination: libraryRoot.appendingPathComponent(source.lastPathComponent)

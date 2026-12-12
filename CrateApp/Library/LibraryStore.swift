@@ -14,6 +14,8 @@ final class LibraryStore: ObservableObject {
         case icloudNotSignedIn
         /// 本地曲库根不可用（Documents 目录解析失败；仅 -UITestSeed 播种路径可能触发）。
         case localLibraryRootUnavailable
+        /// 种子目录不可用（Fix round B：非绝对路径 / 含 `..` 成分 / 不存在 / 非目录 / 无白名单音频）。
+        case seedLibraryInvalid(String)
     }
 
     @Published var libraryRootURL: URL?

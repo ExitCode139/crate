@@ -17,10 +17,11 @@
 #   （ffmpeg lavfi sine）生成，不依赖也不包含 owner 真实样本；真实样本只经
 #   环境变量 CRATE_REAL_SAMPLES_DIR 指向本机路径，永不入库。
 #
-# 设备参数化（多设备并行 = 各自 UDID 各跑一份）：
+# 设备参数化（单运行锁：同时只允许一个实例；多设备 = 串行切换 UDID）：
 #   位置参数 $1 > 环境变量 CRATE_TEST_UDID > 默认 iPhone 17 Pro
 #   （5D15D6E6-CB3E-42CD-87C8-B5F400E06721）。
 #   ⚠️ 不要指向他人正在用的设备（如 iPhone 17 = 711821B4，Task 8 占用）。
+#   锁：build/test-logs/.run-tests.lock（持有 PID 已死的陈旧锁自动接管）。
 #
 # 日志布局（Task 10 report.py 解析契约）：
 #   build/test-logs/<YYYYmmdd-HHMMSS>/
@@ -65,8 +66,32 @@ LOG_ROOT="$REPO_ROOT/build/test-logs"
 RUN_ID="$(date +%Y%m%d-%H%M%S)"
 LOG_DIR="$LOG_ROOT/$RUN_ID"
 MIN_UNIT_TESTS=106   # Task 1 全量基线；只断言 ≥，不硬编码 ==（后续任务会新增）
+MIN_UI_TESTS=10      # UI 基线（Fix round C，V4）：只断言 ≥——测试文件丢失导致计数回退 → 红
 ATTEMPTS_MAX=4       # 撞锁重试：1 次初始 + 最多 3 次重试
 RETRY_WAIT=45        # 30–60s 取中值
+
+# ----------------------------------------------------------------------------
+# 单运行锁（Fix round A，A1–A4）：同一时刻只允许一个 run-tests.sh 实例。
+# RUN_ID 秒级 + 共享 DERIVED / TestFixtures / DiagnosticReports——并行运行会
+# 互撞 LOG_DIR / 构建 / 重签名 / 崩溃归因（见全分支终审 A1–A4）。
+# 多设备 = 串行切换 UDID。陈旧锁（持有 PID 已死）自动接管。
+# ----------------------------------------------------------------------------
+LOCK_DIR="$LOG_ROOT/.run-tests.lock"
+mkdir -p "$LOG_ROOT"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  LOCK_PID="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+  if [ -n "$LOCK_PID" ] && ! kill -0 "$LOCK_PID" 2>/dev/null; then
+    echo "[lock] 发现陈旧锁（PID $LOCK_PID 已不存在）——接管" >&2
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" 2>/dev/null || { echo "[lock] 锁竞争，放弃启动" >&2; exit 1; }
+  else
+    echo "[lock] 已有测试运行在进行（PID ${LOCK_PID:-未知}，锁目录：$LOCK_DIR）" >&2
+    echo "       拒绝并行启动；如确认无运行在跑，删除锁目录后重试：rm -rf '$LOCK_DIR'" >&2
+    exit 1
+  fi
+fi
+echo $$ > "$LOCK_DIR/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT
 
 mkdir -p "$LOG_DIR"
 touch "$LOG_DIR/.run-start"
@@ -360,7 +385,7 @@ else
   else
     if [ "$rc" -eq 0 ]; then
       UNIT_COUNTED=""
-      mark 6 PASS "$rc" "$((t1 - t0))" "退出码 0；无法解析计数（以退出码为准）"
+      mark 6 FAIL "$rc" "$((t1 - t0))" "退出码 0 但无法解析 Executed 计数——输出格式漂移、计数守卫失效（Fix round C：fail-open 改硬失败）"
     else
       mark 6 FAIL "$rc" "$((t1 - t0))" "测试失败（无 Executed 汇总行，详见日志）"
     fi
@@ -382,14 +407,16 @@ else
   counted="$(parse_counts "$LOG_DIR/07-ui-tests.log" || true)"
   if [ -n "$counted" ]; then
     UI_COUNTED="$counted"
-    if [ "$rc" -eq 0 ]; then
-      mark 7 PASS "$rc" "$((t1 - t0))" "executed=${counted%% *} failed=${counted##* }"
+    if [ "$rc" -eq 0 ] && [ "${counted%% *}" -lt "$MIN_UI_TESTS" ]; then
+      mark 7 FAIL "$rc" "$((t1 - t0))" "计数回退：executed=${counted%% *} < 基线 $MIN_UI_TESTS（测试丢失？）"
+    elif [ "$rc" -eq 0 ]; then
+      mark 7 PASS "$rc" "$((t1 - t0))" "executed=${counted%% *} failed=${counted##* }（基线 ≥$MIN_UI_TESTS）"
     else
       mark 7 FAIL "$rc" "$((t1 - t0))" "UI 测试失败：executed=${counted%% *} failed=${counted##* }"
     fi
   else
     if [ "$rc" -eq 0 ]; then
-      mark 7 PASS "$rc" "$((t1 - t0))" "退出码 0；无法解析计数"
+      mark 7 FAIL "$rc" "$((t1 - t0))" "退出码 0 但无法解析 Executed 计数——输出格式漂移、计数守卫失效（Fix round C：fail-open 改硬失败）"
     else
       mark 7 FAIL "$rc" "$((t1 - t0))" "UI 测试失败（无 Executed 汇总行，详见日志）"
     fi
@@ -536,6 +563,16 @@ overall="$(compute_overall 9)"
 
 # summary.json 最终版（两阶段第 2 阶段；机读；含全 9 步真实状态）
 write_summary_json final
+
+# 人读报告再生（Fix round C）：TEST_REPORT.md 在 Step 9 消费的是初步 summary
+# （overall=pending）——最终版写入后重跑 report.py，使人读工件反映真实裁决。
+if [ -f scripts/report.py ]; then
+  if python3 scripts/report.py "$LOG_DIR" > "$LOG_DIR/09-report-final.log" 2>&1; then
+    printf '[report] TEST_REPORT.md 已再生（消费最终版 summary）\n' | tee -a "$LOG_DIR/summary.txt"
+  else
+    printf '[report] ⚠️ TEST_REPORT.md 再生失败（见 09-report-final.log）——该工件可能仍显示 pending\n' | tee -a "$LOG_DIR/summary.txt"
+  fi
+fi
 
 if [ "$overall" -ne 0 ]; then
   exit 1

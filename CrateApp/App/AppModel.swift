@@ -144,6 +144,18 @@ final class AppModel: ObservableObject {
             let root: URL
             if let seedDir {
                 isSeedMode = true // 播种模式标记（handleForeground 消费，见属性注释）。
+                // 种子校验（Fix round B，S1/C1——错误绝不静默）：绝对路径 + 无 `..` 成分 +
+                // 存在且是目录；不合格 → Logger.error + throw → 停留 onboarding（与其它启动失败同路）。
+                let seedURL = URL(fileURLWithPath: seedDir)
+                guard seedDir.hasPrefix("/"), !seedURL.pathComponents.contains("..") else {
+                    Self.logger.error("UITestSeed 不合格（须为绝对路径且不含 `..` 成分）：\(seedDir, privacy: .public)")
+                    throw LibraryStore.LibraryError.seedLibraryInvalid(seedDir)
+                }
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: seedURL.path, isDirectory: &isDir), isDir.boolValue else {
+                    Self.logger.error("UITestSeed 不存在或非目录：\(seedDir, privacy: .public)")
+                    throw LibraryStore.LibraryError.seedLibraryInvalid(seedDir)
+                }
                 root = try libraryStore.ensureLocalLibraryFolder()
             } else {
                 root = try libraryStore.ensureLibraryFolder()
@@ -167,9 +179,17 @@ final class AppModel: ObservableObject {
                 // 可测性钩子 B（Task 8 裁决 2）：播种前清库——Reconciler「两边都有 → 无 op」
                 // 使重播种不幂等，上一 journey 的合法写入（改题/建歌单）会跨运行持续污染
                 // （见 Indexer.resetLibrary 注释与 task-8-report）。仅 -UITestSeed 门控。
+                let seedURL = URL(fileURLWithPath: seedDir)
+                let importer = ImportService(libraryRoot: root)
+                // 零音频预检（Fix round B，C1）：种子目录无白名单音频 → 响亮失败
+                // （Logger.error → throw → onboarding），不再静默成功空库——防
+                // 「播种 0 曲目」被误导归因为索引/显示问题（错误绝不静默红线）。
+                guard importer.countAudioFiles(in: [seedURL]) > 0 else {
+                    Self.logger.error("UITestSeed 无白名单音频（先跑 scripts/make-fixtures.sh？）：\(seedDir, privacy: .public)")
+                    throw LibraryStore.LibraryError.seedLibraryInvalid(seedDir)
+                }
                 try Indexer.resetLibrary(context: persistence.mainContext)
-                try await ImportService(libraryRoot: root)
-                    .importFiles(at: [URL(fileURLWithPath: seedDir)])
+                try await importer.importFiles(at: [seedURL])
             }
         } catch {
             phase = .onboarding

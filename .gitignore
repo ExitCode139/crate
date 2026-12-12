@@ -5,3 +5,4 @@ xcuserdata/
 build/
 TestFixtures/
 docs/TEST_REPORT.md
+__pycache__/
