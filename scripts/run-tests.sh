@@ -25,9 +25,12 @@
 # 日志布局（Task 10 report.py 解析契约）：
 #   build/test-logs/<YYYYmmdd-HHMMSS>/
 #     01-xcodegen.log … 09-report.log    每步完整输出（含重试分隔符）
-#     summary.json                       机读摘要：步骤状态/退出码/耗时/日志名/
-#                                        单测与 UI 计数/overall/exit_code
-#     summary.txt                        人读摘要
+#     summary.json                       机读摘要（两阶段写入，含 "phase" 字段）：
+#                                        preliminary = Step 9 之前（步骤 1–8 真实状态 +
+#                                        Step 9=PENDING；report.py 在 Step 9 消费此版）；
+#                                        final = Step 9 之后（全 9 步真实状态 + overall/exit_code）
+#     summary-preliminary.json           preliminary 留痕副本（summary.json 被 final 覆盖后仍可审计）
+#     summary.txt                        人读摘要（仅反映最终版；report.py 不消费）
 #     .run-start                         启动门禁崩溃 ips 新旧对比基准
 #   build/test-logs/latest               → 最近一次运行目录（symlink）
 #   构建产物独立目录 build/harness-DerivedData/（避免与并行 xcodebuild 撞锁；
@@ -197,6 +200,76 @@ skip_step() {
   STEP_RC[$1]="skipped"
   t1=$(date +%s)
   STEP_DUR[$1]="0"
+}
+
+# compute_overall <max_idx>：1..max 内有 FAIL 或阻塞 SKIP → 输出 1，否则 0
+compute_overall() {
+  local max="$1" i bad=0 st
+  for i in $(seq 1 "$max"); do
+    st="${STEP_STATUS[$i]}"
+    if [ "$st" = "FAIL" ]; then bad=1; fi
+    if [ "$st" = "SKIP" ] && [ "${STEP_BLOCKING[$i]}" = "yes" ]; then bad=1; fi
+  done
+  printf '%d' "$bad"
+}
+
+# write_summary_json <preliminary|final>：两阶段写 $LOG_DIR/summary.json
+#   preliminary（Step 9 之前调用）：步骤 1–8 真实状态；Step 9 = 数组现值 PENDING。
+#     1–8 全绿 → overall="pending" 且省略 exit_code（最终退出码未定；report.py
+#     对二者均容忍：status 只渲染不分支，exit_code 缺失渲染 "?"——已核实零改动兼容）。
+#     1–8 已有 FAIL/阻塞 SKIP → overall="FAIL" + exit_code=1（最终值已定，Step 9 不改变）。
+#   final（Step 9 之后调用，无条件执行——线性流程无提前 exit 路径）：全 9 步真实状态 + overall/exit_code。
+write_summary_json() {
+  local phase="$1" bad overall_json
+  bad="$(compute_overall 9)"
+  if [ "$bad" -eq 1 ]; then
+    overall_json="FAIL"
+  elif [ "$phase" = "preliminary" ]; then
+    overall_json="pending"
+  else
+    overall_json="PASS"
+  fi
+  {
+    printf '{\n'
+    printf '  "run_id": "%s",\n' "$RUN_ID"
+    printf '  "phase": "%s",\n' "$phase"
+    printf '  "log_dir": "build/test-logs/%s",\n' "$RUN_ID"
+    printf '  "repo": "%s",\n' "$REPO_ROOT"
+    printf '  "udid": "%s",\n' "$UDID"
+    printf '  "device": "%s",\n' "$DEVICE_NAME"
+    printf '  "bundle_id": "%s",\n' "$BUNDLE_ID"
+    if [ "$bad" -eq 1 ]; then
+      printf '  "exit_code": 1,\n'
+    elif [ "$phase" = "final" ]; then
+      printf '  "exit_code": 0,\n'
+    fi
+    # preliminary + 1–8 全绿：省略 exit_code 键（report.py → "?"）
+    printf '  "overall": "%s",\n' "$overall_json"
+    printf '  "counts": {\n'
+    if [ -n "$UNIT_COUNTED" ]; then
+      printf '    "unit_tests": {"executed": %s, "failed": %s, "baseline_min": %d},\n' \
+        "${UNIT_COUNTED%% *}" "${UNIT_COUNTED##* }" "$MIN_UNIT_TESTS"
+    else
+      printf '    "unit_tests": null,\n'
+    fi
+    if [ -n "$UI_COUNTED" ]; then
+      printf '    "ui_tests": {"executed": %s, "failed": %s}\n' "${UI_COUNTED%% *}" "${UI_COUNTED##* }"
+    else
+      printf '    "ui_tests": null\n'
+    fi
+    printf '  },\n'
+    printf '  "steps": [\n'
+    for i in 1 2 3 4 5 6 7 8 9; do
+      rc_val="${STEP_RC[$i]:-}"
+      case "$rc_val" in (''|*[!0-9]*) rc_json="null";; *) rc_json="$rc_val";; esac
+      printf '    {"id": "%02d", "name": "%s", "status": "%s", "exit_code": %s, "duration_s": %s, "log": "%s", "blocking": "%s", "notes": "%s"}%s\n' \
+        "$i" "${STEP_NAME[$i]}" "${STEP_STATUS[$i]}" "$rc_json" "${STEP_DUR[$i]:-0}" \
+        "${LOGFILE[$i]}" "${STEP_BLOCKING[$i]}" "${STEP_NOTE[$i]}" \
+        "$([ "$i" -lt 9 ] && echo ',' || echo '')"
+    done
+    printf '  ]\n'
+    printf '}\n'
+  } > "$LOG_DIR/summary.json"
 }
 
 # ----------------------------------------------------------------------------
@@ -410,8 +483,17 @@ else
 fi
 
 # ----------------------------------------------------------------------------
-# Step 9/9: report.py（Task 10 待交付——缺失时跳过不算失败）
-# 契约：python3 scripts/report.py <LOG_DIR>；解析 summary.json + 步骤日志。
+# 两阶段 summary.json — 第 1 阶段：初步版（Step 9 report.py 的消费入口）
+# 步骤 1–8 真实状态 + Step 9=PENDING；留痕 summary-preliminary.json（最终版会
+# 覆盖 summary.json）。必须在 Step 9 之前写入——否则 report.py 面对缺失文件 FAIL。
+# ----------------------------------------------------------------------------
+write_summary_json preliminary
+cp "$LOG_DIR/summary.json" "$LOG_DIR/summary-preliminary.json"
+printf '[summary] 初步版 summary.json 已写（步骤 1–8 真实状态 + Step 9 PENDING）；留痕 summary-preliminary.json\n'
+
+# ----------------------------------------------------------------------------
+# Step 9/9: report.py（缺失时跳过不算失败）
+# 契约：python3 scripts/report.py <LOG_DIR>；消费上方初步版 summary.json。
 # ----------------------------------------------------------------------------
 if [ -x scripts/report.py ] || [ -f scripts/report.py ]; then
   t0=$(date +%s)
@@ -425,14 +507,10 @@ else
 fi
 
 # ----------------------------------------------------------------------------
-# 摘要 + 统一退出
+# 摘要 + 统一退出（Step 9 之后；线性流程——report.py 失败/崩溃也必达此处，
+# 最终版 summary.json 无条件写入）
 # ----------------------------------------------------------------------------
-overall=0
-for i in 1 2 3 4 5 6 7 8 9; do
-  st="${STEP_STATUS[$i]}"
-  if [ "$st" = "FAIL" ]; then overall=1; fi
-  if [ "$st" = "SKIP" ] && [ "${STEP_BLOCKING[$i]}" = "yes" ]; then overall=1; fi
-done
+overall="$(compute_overall 9)"
 
 {
   printf '==== run-tests.sh 摘要 ====\n'
@@ -456,42 +534,8 @@ done
   printf '日志: %s\n' "$LOG_DIR"
 } | tee "$LOG_DIR/summary.txt"
 
-# summary.json（机读；Task 10 report.py 入口）
-{
-  printf '{\n'
-  printf '  "run_id": "%s",\n' "$RUN_ID"
-  printf '  "log_dir": "build/test-logs/%s",\n' "$RUN_ID"
-  printf '  "repo": "%s",\n' "$REPO_ROOT"
-  printf '  "udid": "%s",\n' "$UDID"
-  printf '  "device": "%s",\n' "$DEVICE_NAME"
-  printf '  "bundle_id": "%s",\n' "$BUNDLE_ID"
-  printf '  "exit_code": %d,\n' "$overall"
-  printf '  "overall": "%s",\n' "$([ "$overall" -eq 0 ] && echo PASS || echo FAIL)"
-  printf '  "counts": {\n'
-  if [ -n "$UNIT_COUNTED" ]; then
-    printf '    "unit_tests": {"executed": %s, "failed": %s, "baseline_min": %d},\n' \
-      "${UNIT_COUNTED%% *}" "${UNIT_COUNTED##* }" "$MIN_UNIT_TESTS"
-  else
-    printf '    "unit_tests": null,\n'
-  fi
-  if [ -n "$UI_COUNTED" ]; then
-    printf '    "ui_tests": {"executed": %s, "failed": %s}\n' "${UI_COUNTED%% *}" "${UI_COUNTED##* }"
-  else
-    printf '    "ui_tests": null\n'
-  fi
-  printf '  },\n'
-  printf '  "steps": [\n'
-  for i in 1 2 3 4 5 6 7 8 9; do
-    rc_val="${STEP_RC[$i]:-}"
-    case "$rc_val" in (''|*[!0-9]*) rc_json="null";; *) rc_json="$rc_val";; esac
-    printf '    {"id": "%02d", "name": "%s", "status": "%s", "exit_code": %s, "duration_s": %s, "log": "%s", "blocking": "%s", "notes": "%s"}%s\n' \
-      "$i" "${STEP_NAME[$i]}" "${STEP_STATUS[$i]}" "$rc_json" "${STEP_DUR[$i]:-0}" \
-      "${LOGFILE[$i]}" "${STEP_BLOCKING[$i]}" "${STEP_NOTE[$i]}" \
-      "$([ "$i" -lt 9 ] && echo ',' || echo '')"
-  done
-  printf '  ]\n'
-  printf '}\n'
-} > "$LOG_DIR/summary.json"
+# summary.json 最终版（两阶段第 2 阶段；机读；含全 9 步真实状态）
+write_summary_json final
 
 if [ "$overall" -ne 0 ]; then
   exit 1
