@@ -164,6 +164,10 @@ final class AppModel: ObservableObject {
             // LibraryStore.audioExtensions 递归过滤，rejection.ape 等白名单外文件自然跳过）；
             // 失败同样停留引导页（永不 crash）。
             if let seedDir {
+                // 可测性钩子 B（Task 8 裁决 2）：播种前清库——Reconciler「两边都有 → 无 op」
+                // 使重播种不幂等，上一 journey 的合法写入（改题/建歌单）会跨运行持续污染
+                // （见 Indexer.resetLibrary 注释与 task-8-report）。仅 -UITestSeed 门控。
+                try Indexer.resetLibrary(context: persistence.mainContext)
                 try await ImportService(libraryRoot: root)
                     .importFiles(at: [URL(fileURLWithPath: seedDir)])
             }

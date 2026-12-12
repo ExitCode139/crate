@@ -96,6 +96,34 @@ final class Indexer {
         return IndexReport(upserted: upserted, missingMarked: missingMarked, unchanged: unchanged)
     }
 
+    // MARK: - 可测性钩子 B（自动化测试系统 Task 8，裁决 2）
+
+    /// 播种模式清库：删全部 Track/Playlist/PlaylistItem 记录 + save。
+    ///
+    /// 为什么需要：Reconciler「两边都有 → 无 op」使重播种不幂等——上一 journey 的合法
+    /// 写入（TrackInfoSheet 改题 / 用户歌单创建）跨运行持久化（播种仅 upsert 不清库），
+    /// 污染后续 journey 的 stem 断言（task-8-report 全量套件实测 7 项挂）。清空后重播种
+    /// → Reconciler 视全部文件为「扫到但库中无」→ upsert → 干净状态。
+    /// 仅 -UITestSeed 分支调用（AppModel.start()）；生产路径零改动。
+    /// 单测钉死：SeedLibraryResetTests「改题/建歌单 → reset → 重播种还原」。
+    ///
+    /// 删除顺序 PlaylistItem → Playlist → Track：model 删除规则（Playlist.items /
+    /// Track.playlistItems 均 Cascade）使级联正确性不依赖顺序，显式删三实体更直白。
+    /// fetch 逐个删（非 NSBatchDeleteRequest）：viewContext 缓存对象对 batch 删除不可见，
+    /// 逐个删保证上下文状态一致；播种库规模小（fixtures 级），开销可接受。
+    static func resetLibrary(context: NSManagedObjectContext) throws {
+        for entityName in ["PlaylistItem", "Playlist", "Track"] {
+            let request = NSFetchRequest<NSFetchRequestResult>(entityName: entityName)
+            let objects = try context.fetch(request)
+            for object in objects {
+                if let managed = object as? NSManagedObject {
+                    context.delete(managed)
+                }
+            }
+        }
+        try context.save()
+    }
+
     // MARK: - Private
 
     private static func insertTrack(context: NSManagedObjectContext) -> Track {

@@ -61,6 +61,17 @@ struct TrackCoverView: View {
 /// 裁决 1：missing 行**置灰但可点**——只降 opacity、不 disabled，点开看"文件缺失"说明。
 struct TrackRow: View {
     let track: Track
+    /// KVO → ObservableObject 桥（Task 8 裁决 1）：行展示相关属性变更 → objectWillChange
+    /// → 本视图重求值 body。修复元数据编辑后会话内冻结（稳定行身份 + 同引用入参 →
+    /// SwiftUI 跳过 body；机制与实证见 TrackObservation 注释）。行身份 / a11y 标识不变。
+    @StateObject private var observation: TrackObservation
+
+    init(track: Track) {
+        self.track = track
+        // StateObject(wrappedValue:) 为 autoclosure thunk——仅该行身份首次渲染时构造，
+        // List 重求值（如每次保存后的 browser.refresh()）不重建观察。
+        _observation = StateObject(wrappedValue: TrackObservation(track))
+    }
 
     var body: some View {
         HStack(spacing: 12) {
