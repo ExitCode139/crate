@@ -83,6 +83,24 @@ xcodebuild -project Crate.xcodeproj -scheme CrateApp \
   CODE_SIGNING_ALLOWED=NO test
 ```
 
+## 自动化测试
+
+**一键 harness**（`scripts/run-tests.sh`）：单命令编排全链路——xcodegen → fixtures → 双构建 → 全量单测 → 容器重置 → UI 测试 → 启动门禁 → 报告生成。每步日志落 `build/test-logs/<时间戳>/`（含机读 `summary.json`），任一失败非零退出并在结尾摘要列出失败步骤。
+
+```bash
+bash scripts/run-tests.sh                      # 默认 iPhone 17 Pro
+CRATE_TEST_UDID=<UDID> bash scripts/run-tests.sh   # 或位置参数覆盖设备
+```
+
+**两层测试模型**：
+
+- **模拟器层（零人工）**：全量单元测试 + UI 旅程测试（浏览/搜索、播放/队列/爱、歌单/元数据）+ 启动门禁。日常回归全绿 = 逻辑层无回归。
+- **硬件日层（owner-as-actuator）**：真车 CarPlay / 真 iCloud / 真机系统 UI（锁屏/控制中心/Share 面板/路由变更）不可模拟器自动化——按 [docs/MANUAL_VERIFICATION.md](docs/MANUAL_VERIFICATION.md) 真机逐条执行；`v0.1` tag 待该矩阵勾完。
+
+**fixtures 与隐私**：UI 测试音频由 `scripts/make-fixtures.sh` 从合成源（ffmpeg 正弦）即时生成到 `TestFixtures/`（gitignored，幂等），不依赖也不包含真实样本。**真实样本永不入库**——可选 spike 才经环境变量 `CRATE_REAL_SAMPLES_DIR` 指向本机真实音频目录。
+
+**测试报告**：`docs/TEST_REPORT.md`（gitignored，harness 每次运行再生）——总览计数 + 手动验证矩阵逐条覆盖映射（✅ 自动 / ⏳ 硬件日·手动，显式映射禁无据 ✅）+ 诚实标注节。单独生成：`python3 scripts/report.py`（默认解析 `build/test-logs/latest`）。
+
 ## 首次运行前（owner 配置）
 
 仓库内是占位标识符，真机运行前需在 `project.yml` 中替换：
