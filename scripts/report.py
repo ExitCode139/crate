@@ -37,7 +37,7 @@ OUT_PATH = REPO_ROOT / "docs" / "TEST_REPORT.md"
 # 矩阵覆盖映射表（硬编码；每条 ✅ 都有据——测试名均逐条对照过测试代码断言）
 #
 # 编制依据：docs/MANUAL_VERIFICATION.md（10 条主矩阵 + 3 条 T17 追加）
-# × Tests/（25 单测类）+ UITests/（4 文件 10 用例）清单。
+# × Tests/（23 单测类 111 方法）+ UITests/（4 文件 10 用例）清单。
 #
 # 结论：13 条全部 ⏳——矩阵本体即 owner 真机条目（真车 CarPlay / 真 iCloud /
 # 真机系统 UI），无任何一条能被模拟器自动化全量替代；自动化只覆盖其下的
@@ -97,7 +97,8 @@ MATRIX_SECTIONS = [
                 "evidence": "预取选择 = PrefetchSelectionTests×5（test_selectsFirstNonLocalInOrder 等）+ "
                             "CarPlaySceneDelegateTests.test_carConnectLimitPinned（连接预取数 = 5）；"
                             "在设备快路径即播 = PlayerCoordinatorTests.test_onDeviceFastPathPlaysImmediately；"
-                            "队列推进不自动连播 = QueueOpsTests.test_advance_sequentialConsumesUpNext",
+                            "队列推进顺序消费语义 = QueueOpsTests.test_advance_sequentialConsumesUpNext"
+                            "（「只预取不起播」接线契约见 Review Focus #4 条：CarPlaySceneDelegateTests.test_didConnectWiringSourceContract）",
             },
             {
                 "item": "Review Focus #4：播放中无线断开/重连 → 继续或干净恢复、不重复起播",
